@@ -1,8 +1,14 @@
 # Colima Desktop
 
-A small, native macOS dashboard for [Colima](https://github.com/abiosoft/colima) — the
-Docker Desktop-style experience (dashboard, stats, containers, images, volumes, networks)
-without Docker Desktop's licensing.
+A small, native macOS app for [Colima](https://github.com/abiosoft/colima): a Docker
+Desktop-style dashboard (live stats, containers, logs, images, volumes, networks) for people
+who run Docker through Colima instead of Docker Desktop.
+
+<!-- Screenshot: add docs/screenshot.png and uncomment
+![Colima Desktop](docs/screenshot.png)
+-->
+
+> Not affiliated with Colima or Docker, Inc. "Docker" is a trademark of Docker, Inc.
 
 ## Features
 
@@ -21,18 +27,77 @@ without Docker Desktop's licensing.
 - **Requirements check:** on a Mac without Apple Silicon, or without Colima installed, the
   app opens a dialog explaining what's needed instead of failing.
 
-## Stack, and why
+## Requirements
 
-| Layer | Choice | Why |
-|---|---|---|
-| App shell | [Tauri 2](https://tauri.app) | Native window using macOS's built-in WebKit, so the app is a few MB instead of a bundled Chromium (Electron). Small, fast, MIT/Apache licensed. |
-| Backend | Rust (in `src-tauri/`) | Runs natively with full system access. The UI calls Rust functions ("commands") through Tauri's `invoke()`. |
-| Frontend | React + TypeScript, built with Vite | Widely known, typed, quick hot-reload during development. |
-| Icons | [`lucide-react`](https://lucide.dev) | Clean, consistent icon set; ISC licence; only the icons used end up in the app. |
-| Docker access | [`bollard`](https://crates.io/crates/bollard) crate | Talks to the Docker Engine API over Colima's socket (`~/.colima/default/docker.sock`) — containers, images, volumes, networks, stats, logs. |
-| Colima control | the `colima` CLI | Lists profiles (`colima list --json`, `colima status --json`) and runs `colima start/stop/restart`, streaming its output. |
+- A Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or newer
+- [Colima](https://github.com/abiosoft/colima) and the Docker CLI:
 
-All dependencies are permissively licensed (MIT / Apache-2.0 / BSD / ISC). The project itself is MIT.
+  ```bash
+  brew install colima docker
+  colima start
+  ```
+
+If either is missing, the app tells you on launch instead of failing.
+
+## Install
+
+1. Download `Colima Desktop_<version>_universal.dmg` from the
+   [Releases](../../releases) page.
+2. Open it and drag **Colima Desktop** to Applications.
+
+> **Unsigned build:** releases aren't signed with an Apple Developer ID yet, so macOS
+> blocks the app the first time. Try to open it, then go to **System Settings → Privacy &
+> Security** and click **Open Anyway**. Or, in Terminal:
+> `xattr -dr com.apple.quarantine "/Applications/Colima Desktop.app"`
+
+## Build from source
+
+### Prerequisites
+
+- Xcode Command Line Tools: `xcode-select --install`
+- Rust (via [rustup](https://rustup.rs))
+- Node.js 22 LTS (e.g. via nvm: `nvm install 22`)
+- Colima, as above
+
+Install dependencies (once):
+
+```bash
+npm install
+```
+
+Run in development mode (opens the app window, hot-reloads UI changes):
+
+```bash
+npm run tauri dev
+```
+
+Build a debug `.app` (faster to compile):
+
+```bash
+npm run tauri build -- --debug
+```
+
+Output: `src-tauri/target/debug/bundle/macos/Colima Desktop.app`
+
+Build a release `.app` and `.dmg` that runs on both Apple Silicon and Intel Macs
+(a "universal" binary; Intel Macs only get the requirements dialog for now):
+
+```bash
+rustup target add x86_64-apple-darwin   # once
+npm run build:universal
+```
+
+Output: `src-tauri/target/universal-apple-darwin/release/bundle/macos/Colima Desktop.app`
+and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
+
+### Signing a release
+
+Releases are signed with an Apple Developer ID and notarised, so macOS opens them without
+warnings. With the one-time setup described at the top of `scripts/release.sh` done:
+
+```bash
+scripts/release.sh
+```
 
 ## How it works
 
@@ -79,6 +144,19 @@ The last one exercises every action, but only on throwaway resources named `cd-t
 plus a freshly pulled `hello-world` image. See the comment above it in `src-tauri/src/lib.rs`
 for the commands that create them first. It never touches anything else.
 
+## Stack, and why
+
+| Layer | Choice | Why |
+|---|---|---|
+| App shell | [Tauri 2](https://tauri.app) | Native window using macOS's built-in WebKit, so the app is a few MB instead of a bundled Chromium (Electron). Small, fast, MIT/Apache licensed. |
+| Backend | Rust (in `src-tauri/`) | Runs natively with full system access. The UI calls Rust functions ("commands") through Tauri's `invoke()`. |
+| Frontend | React + TypeScript, built with Vite | Widely known, typed, quick hot-reload during development. |
+| Icons | [`lucide-react`](https://lucide.dev) | Clean, consistent icon set; ISC licence; only the icons used end up in the app. |
+| Docker access | [`bollard`](https://crates.io/crates/bollard) crate | Talks to the Docker Engine API over Colima's socket (`~/.colima/default/docker.sock`) — containers, images, volumes, networks, stats, logs. |
+| Colima control | the `colima` CLI | Lists profiles (`colima list --json`, `colima status --json`) and runs `colima start/stop/restart`, streaming its output. |
+
+All dependencies are permissively licensed (MIT / Apache-2.0 / BSD / ISC). The project itself is MIT.
+
 ## Folder layout
 
 ```
@@ -115,54 +193,10 @@ for the commands that create them first. It never touches anything else.
 └── vite.config.ts        # Frontend dev server/build config
 ```
 
-## Prerequisites
+## Contributing
 
-- macOS on Apple Silicon (Intel should work too, but is untested)
-- Xcode Command Line Tools: `xcode-select --install`
-- Rust (via [rustup](https://rustup.rs))
-- Node.js 22 LTS (e.g. via nvm: `nvm install 22`)
-- Colima (`brew install colima docker`), started with `colima start`
-
-## Run and build
-
-Install dependencies (once):
-
-```bash
-npm install
-```
-
-Run in development mode (opens the app window, hot-reloads UI changes):
-
-```bash
-npm run tauri dev
-```
-
-Build a debug `.app` (faster to compile):
-
-```bash
-npm run tauri build -- --debug
-```
-
-Output: `src-tauri/target/debug/bundle/macos/Colima Desktop.app`
-
-Build a release `.app` and `.dmg` that runs on both Apple Silicon and Intel Macs
-(a "universal" binary; Intel Macs only get the requirements dialog for now):
-
-```bash
-rustup target add x86_64-apple-darwin   # once
-npm run build:universal
-```
-
-Output: `src-tauri/target/universal-apple-darwin/release/bundle/macos/Colima Desktop.app`
-and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
-
-### Running on another Mac
-
-The `.app` is self-contained (no Node, Rust or this folder needed). The other Mac needs
-Apple Silicon and Colima (`brew install colima docker`, then `colima start`).
-
-The build isn't signed with a Developer ID yet, so on another Mac, macOS blocks it the
-first time: try to open it, then System Settings → Privacy & Security → "Open Anyway".
+Issues and pull requests are welcome. Please run `npx tsc --noEmit` and `cargo test`
+(in `src-tauri/`) before opening a PR.
 
 ## License
 

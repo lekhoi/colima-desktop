@@ -39,6 +39,9 @@
     "copyright": "Copyright (c) 2026 Khoi",
     "category": "DeveloperTool",
     "shortDescription": "A Docker Desktop-style dashboard for Colima",
-    "license": "MIT"
+    "license": "MIT",
+    "macOS": {
+      "minimumSystemVersion": "13.0"
+    }
   }
 }
