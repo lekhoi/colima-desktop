@@ -1,7 +1,9 @@
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { listVolumes, removeVolumes, unusedVolumes, Volume } from "../api";
 import { Column, DataTable } from "../components/DataTable";
 import { useFeedback } from "../components/Feedback";
+import { IconButton } from "../components/IconButton";
 import { PruneDialog } from "../components/PruneDialog";
 import { useAction } from "../hooks/useAction";
 import { removedMessage } from "./ImagesView";
@@ -61,9 +63,9 @@ export function VolumesView({ profile }: { profile: string }) {
       label: "",
       sortValue: () => "",
       render: (v) => (
-        <button className="button small danger-text" disabled={busy(v.name)} onClick={() => askRemove(v)}>
-          {busy(v.name) ? "Removing…" : "Remove"}
-        </button>
+        <div className="icon-actions">
+          <IconButton icon={Trash2} label="Remove" tone="danger" busy={busy(v.name)} onClick={() => askRemove(v)} />
+        </div>
       ),
     },
   ];

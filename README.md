@@ -14,7 +14,9 @@ without Docker Desktop's licensing.
 - **Volumes:** remove, prune unused volumes.
 - **Networks:** list.
 - **Colima:** each profile's resources; start, stop and restart with colima's output shown live.
-- Every destructive action asks first and names exactly what will be affected. Results show
+- Actions are icon buttons with tooltips. Remove is red, last, and set apart by a divider.
+- Every destructive action asks first and names exactly what will be affected
+  (start/stop/restart don't ask: they're easy to undo). Results show
   as toasts, including disk space reclaimed.
 - **Requirements check:** on a Mac without Apple Silicon, or without Colima installed, the
   app opens a dialog explaining what's needed instead of failing.
@@ -26,6 +28,7 @@ without Docker Desktop's licensing.
 | App shell | [Tauri 2](https://tauri.app) | Native window using macOS's built-in WebKit, so the app is a few MB instead of a bundled Chromium (Electron). Small, fast, MIT/Apache licensed. |
 | Backend | Rust (in `src-tauri/`) | Runs natively with full system access. The UI calls Rust functions ("commands") through Tauri's `invoke()`. |
 | Frontend | React + TypeScript, built with Vite | Widely known, typed, quick hot-reload during development. |
+| Icons | [`lucide-react`](https://lucide.dev) | Clean, consistent icon set; ISC licence; only the icons used end up in the app. |
 | Docker access | [`bollard`](https://crates.io/crates/bollard) crate | Talks to the Docker Engine API over Colima's socket (`~/.colima/default/docker.sock`) — containers, images, volumes, networks, stats, logs. |
 | Colima control | the `colima` CLI | Lists profiles (`colima list --json`, `colima status --json`) and runs `colima start/stop/restart`, streaming its output. |
 

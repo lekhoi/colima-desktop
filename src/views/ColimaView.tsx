@@ -1,6 +1,8 @@
+import { Play, Power, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { colimaAction, ColimaInstance } from "../api";
 import { useFeedback } from "../components/Feedback";
+import { IconButton } from "../components/IconButton";
 import { Page } from "../components/Page";
 import { StateBadge } from "../components/StateBadge";
 import { formatBytes } from "../format";
@@ -96,15 +98,14 @@ export function ColimaView({ instances }: { instances: Polled<ColimaInstance[]> 
                   </>
                 )}
               </dl>
-              <div className="row-actions card-actions">
-                {!running && (
-                  <button className="button small primary" disabled={working} onClick={() => start(i.name, "start")}>Start</button>
-                )}
-                {running && (
+              <div className="icon-actions card-actions">
+                {running ? (
                   <>
-                    <button className="button small" disabled={working} onClick={() => ask(i.name, "restart")}>Restart</button>
-                    <button className="button small danger-text" disabled={working} onClick={() => ask(i.name, "stop")}>Stop</button>
+                    <IconButton icon={Power} label="Stop Colima" disabled={working} onClick={() => ask(i.name, "stop")} />
+                    <IconButton icon={RotateCw} label="Restart Colima" disabled={working} onClick={() => ask(i.name, "restart")} />
                   </>
+                ) : (
+                  <IconButton icon={Play} label="Start Colima" busy={working} onClick={() => start(i.name, "start")} />
                 )}
               </div>
             </section>

@@ -1,6 +1,8 @@
+import { Pause, Play, RotateCw, ScrollText, Square, Trash2 } from "lucide-react";
 import { containerAction, ContainerAction, removeContainer } from "../api";
-import { useFeedback } from "./Feedback";
 import { useAction } from "../hooks/useAction";
+import { useFeedback } from "./Feedback";
+import { IconButton, IconSpacer } from "./IconButton";
 
 interface Props {
   profile: string;
@@ -11,29 +13,30 @@ interface Props {
   onChanged: () => void;
   /** Called after the container was removed. */
   onRemoved?: () => void;
-  /** Fewer buttons, for table rows (no Pause/Resume). */
+  /** If given, a "Logs & details" button is shown (table rows). */
+  onOpen?: () => void;
+  /** Table rows: no Pause/Resume, to keep rows compact. */
   compact?: boolean;
 }
 
 /**
- * Start / Stop / Restart / Pause / Remove buttons for one container. Which
- * buttons show depends on its state. Remove and Stop ask for confirmation.
+ * Icon buttons for one container. Only actions that make sense for its state
+ * are shown, but every slot keeps its place so rows line up:
+ *
+ *   [Start|Stop] [Restart] [Pause|Resume] [Logs]  │  [Remove]
+ *
+ * Remove is red, last, and set apart by a divider so it's hard to hit by
+ * accident; it also asks for confirmation. Start/Stop/Restart don't ask:
+ * they're easy to undo, and asking every time trains people to click
+ * "OK" without reading.
  */
-export function ContainerActions({ profile, id, name, state, onChanged, onRemoved, compact }: Props) {
+export function ContainerActions({ profile, id, name, state, onChanged, onRemoved, onOpen, compact }: Props) {
   const { confirm } = useFeedback();
   const { run, busy } = useAction(onChanged);
   const working = busy();
 
   const act = (action: ContainerAction, done: string) =>
     run(action, () => containerAction(profile, id, action), `${name}: ${done}`);
-
-  const askStop = () =>
-    confirm({
-      title: `Stop ${name}?`,
-      body: <p>The container <strong>{name}</strong> will be stopped. Its data is kept and you can start it again.</p>,
-      confirmLabel: "Stop",
-      onConfirm: () => act("stop", "stopped"),
-    });
 
   const askRemove = () =>
     confirm({
@@ -58,36 +61,31 @@ export function ContainerActions({ profile, id, name, state, onChanged, onRemove
 
   const running = state === "running";
   const paused = state === "paused";
+  const common = { disabled: working };
+
   return (
-    <div className={compact ? "row-actions nowrap" : "row-actions"}>
-      {!running && !paused && (
-        <button className="button small" disabled={working} onClick={() => act("start", "started")}>
-          {busy("start") ? "Starting…" : "Start"}
-        </button>
+    <div className="icon-actions">
+      {running || paused ? (
+        <IconButton icon={Square} label="Stop" busy={busy("stop")} onClick={() => act("stop", "stopped")} {...common} />
+      ) : (
+        <IconButton icon={Play} label="Start" busy={busy("start")} onClick={() => act("start", "started")} {...common} />
       )}
-      {(running || paused) && (
-        <button className="button small" disabled={working} onClick={askStop}>
-          {busy("stop") ? "Stopping…" : "Stop"}
-        </button>
+      {running ? (
+        <IconButton icon={RotateCw} label="Restart" busy={busy("restart")} onClick={() => act("restart", "restarted")} {...common} />
+      ) : (
+        <IconSpacer />
       )}
-      {running && (
-        <button className="button small" disabled={working} onClick={() => act("restart", "restarted")}>
-          {busy("restart") ? "Restarting…" : "Restart"}
-        </button>
-      )}
-      {running && !compact && (
-        <button className="button small" disabled={working} onClick={() => act("pause", "paused")}>
-          Pause
-        </button>
-      )}
-      {paused && !compact && (
-        <button className="button small" disabled={working} onClick={() => act("unpause", "resumed")}>
-          Resume
-        </button>
-      )}
-      <button className="button small danger-text" disabled={working} onClick={askRemove}>
-        {busy("remove") ? "Removing…" : "Remove"}
-      </button>
+      {!compact &&
+        (running ? (
+          <IconButton icon={Pause} label="Pause" busy={busy("pause")} onClick={() => act("pause", "paused")} {...common} />
+        ) : paused ? (
+          <IconButton icon={Play} label="Resume" busy={busy("unpause")} onClick={() => act("unpause", "resumed")} {...common} />
+        ) : (
+          <IconSpacer />
+        ))}
+      {onOpen && <IconButton icon={ScrollText} label="Logs & details" onClick={onOpen} />}
+      <span className="icon-divider" aria-hidden />
+      <IconButton icon={Trash2} label="Remove" tone="danger" busy={busy("remove")} onClick={askRemove} {...common} />
     </div>
   );
 }

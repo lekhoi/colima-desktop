@@ -1,3 +1,5 @@
+import { Box, HardDrive, Layers, LayoutDashboard, LucideIcon, Network, Server } from "lucide-react";
+
 // The top-level areas of the app, shown in the sidebar.
 // Adding a section here adds it to the sidebar automatically.
 
@@ -12,14 +14,14 @@ export type SectionId =
 export interface Section {
   id: SectionId;
   label: string;
-  icon: string; // a single glyph for now; swap for an icon set later
+  icon: LucideIcon;
 }
 
 export const SECTIONS: Section[] = [
-  { id: "dashboard", label: "Dashboard", icon: "◧" },
-  { id: "containers", label: "Containers", icon: "▣" },
-  { id: "images", label: "Images", icon: "◫" },
-  { id: "volumes", label: "Volumes", icon: "◉" },
-  { id: "networks", label: "Networks", icon: "⌘" },
-  { id: "colima", label: "Colima", icon: "⚙" },
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { id: "containers", label: "Containers", icon: Box },
+  { id: "images", label: "Images", icon: Layers },
+  { id: "volumes", label: "Volumes", icon: HardDrive },
+  { id: "networks", label: "Networks", icon: Network },
+  { id: "colima", label: "Colima", icon: Server },
 ];

@@ -25,7 +25,7 @@ export function Sidebar({ active, onSelect, instances, profile, onProfileChange 
               className={s.id === active ? "nav-item active" : "nav-item"}
               onClick={() => onSelect(s.id)}
             >
-              <span className="nav-icon" aria-hidden>{s.icon}</span>
+              <s.icon className="nav-icon" size={16} aria-hidden />
               {s.label}
             </button>
           </li>

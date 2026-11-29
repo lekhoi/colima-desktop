@@ -1,7 +1,9 @@
+import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Image, listImages, removeImages, RemoveResult, unusedImages } from "../api";
 import { Column, DataTable } from "../components/DataTable";
 import { useFeedback } from "../components/Feedback";
+import { IconButton } from "../components/IconButton";
 import { PruneDialog } from "../components/PruneDialog";
 import { useAction } from "../hooks/useAction";
 import { Page } from "../components/Page";
@@ -77,9 +79,9 @@ export function ImagesView({ profile }: { profile: string }) {
       label: "",
       sortValue: () => "",
       render: (i) => (
-        <button className="button small danger-text" disabled={busy(i.id)} onClick={() => askRemove(i)}>
-          {busy(i.id) ? "Removing…" : "Remove"}
-        </button>
+        <div className="icon-actions">
+          <IconButton icon={Trash2} label="Remove" tone="danger" busy={busy(i.id)} onClick={() => askRemove(i)} />
+        </div>
       ),
     },
   ];

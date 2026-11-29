@@ -45,7 +45,7 @@ const makeColumns = (profile: string, open: (id: string) => void, refresh: () =>
     key: "actions",
     label: "",
     sortValue: () => "",
-    render: (c) => <ContainerActions profile={profile} id={c.id} name={c.name} state={c.state} onChanged={refresh} compact />,
+    render: (c) => <ContainerActions profile={profile} id={c.id} name={c.name} state={c.state} onChanged={refresh} onOpen={() => open(c.id)} compact />,
   },
 ];
 
