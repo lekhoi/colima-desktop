@@ -22,8 +22,11 @@ use serde::Serialize;
 use crate::colima;
 use crate::error::{AppError, AppResult, ErrorKind};
 
-/// Seconds to wait for Docker before giving up.
+/// Seconds to wait for Docker before giving up on a read.
 const TIMEOUT_SECS: u64 = 10;
+/// Actions can be slow: stopping a container waits up to 10 s for it to exit
+/// before killing it, and removing large images takes a while.
+pub(crate) const ACTION_TIMEOUT_SECS: u64 = 120;
 
 /// Pick the socket to use, in order:
 /// 1. `DOCKER_HOST`, if it points at a Unix socket (lets power users override);
@@ -39,7 +42,11 @@ fn socket_for(profile: &str) -> String {
 
 /// Open a client for the given Colima profile. This doesn't touch the
 /// socket yet; the first request does.
-fn connect(profile: &str) -> AppResult<Docker> {
+pub(crate) fn connect(profile: &str) -> AppResult<Docker> {
+    connect_with_timeout(profile, TIMEOUT_SECS)
+}
+
+pub(crate) fn connect_with_timeout(profile: &str, timeout_secs: u64) -> AppResult<Docker> {
     let socket = socket_for(profile);
     let path = socket.trim_start_matches("unix://");
     if !std::path::Path::new(path).exists() {
@@ -48,7 +55,7 @@ fn connect(profile: &str) -> AppResult<Docker> {
             format!("Colima profile \"{profile}\" is not running (no Docker socket at {path})."),
         ));
     }
-    Docker::connect_with_unix(&socket, TIMEOUT_SECS, API_DEFAULT_VERSION).map_err(Into::into)
+    Docker::connect_with_unix(&socket, timeout_secs, API_DEFAULT_VERSION).map_err(Into::into)
 }
 
 // ---------------------------------------------------------------------------

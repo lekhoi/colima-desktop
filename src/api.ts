@@ -3,7 +3,7 @@
 // the same name and returns its result as JSON. The types below mirror the
 // Rust structs (Rust snake_case field names are kept as-is).
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 
 // --- Errors -----------------------------------------------------------------
 
@@ -24,7 +24,7 @@ export function toAppError(e: unknown): AppError {
   if (e && typeof e === "object" && "kind" in e && "message" in e) {
     return e as AppError;
   }
-  return { kind: "other", message: String(e) };
+  return { kind: "other", message: e instanceof Error ? e.message : String(e) };
 }
 
 // --- Colima -----------------------------------------------------------------
@@ -112,3 +112,103 @@ export const containerStats = (profile: string) => invoke<ContainerStats[]>("con
 export const listImages = (profile: string) => invoke<Image[]>("list_images", { profile });
 export const listVolumes = (profile: string) => invoke<Volume[]>("list_volumes", { profile });
 export const listNetworks = (profile: string) => invoke<Network[]>("list_networks", { profile });
+
+// --- Startup checks -------------------------------------------------------------
+
+export interface Requirements {
+  arch: string; // "aarch64" | "x86_64"
+  apple_silicon: boolean;
+  colima_path: string | null;
+  docker_path: string | null;
+}
+
+export const checkRequirements = () => invoke<Requirements>("check_requirements");
+
+// --- Actions --------------------------------------------------------------------
+// Tauri converts Rust's snake_case argument names to camelCase here.
+
+export type ContainerAction = "start" | "stop" | "restart" | "pause" | "unpause";
+
+export const containerAction = (profile: string, id: string, action: ContainerAction) =>
+  invoke<void>("container_action", { profile, id, action });
+
+export const removeContainer = (profile: string, id: string, force: boolean, removeVolumes: boolean) =>
+  invoke<void>("remove_container", { profile, id, force, removeVolumes });
+
+export interface ContainerDetails {
+  id: string;
+  name: string;
+  image: string;
+  created: string;
+  state: string;
+  started_at: string;
+  finished_at: string;
+  exit_code: number;
+  health: string | null;
+  restart_policy: string;
+  restart_count: number;
+  command: string;
+  working_dir: string;
+  env: string[];
+  ports: string[];
+  mounts: { kind: string; source: string; destination: string; read_only: boolean }[];
+  networks: { name: string; ip_address: string }[];
+  labels: [string, string][];
+}
+
+export const containerDetails = (profile: string, id: string) =>
+  invoke<ContainerDetails>("container_details", { profile, id });
+
+export interface PruneCandidate {
+  id: string;
+  label: string;
+  size: number;
+}
+
+/** Result of removing images/volumes. `reclaimed` is bytes freed. */
+export interface RemoveResult {
+  removed: string[];
+  failed: [string, string][];
+  reclaimed: number;
+}
+
+export const unusedImages = (profile: string, danglingOnly: boolean) =>
+  invoke<PruneCandidate[]>("unused_images", { profile, danglingOnly });
+export const removeImages = (profile: string, ids: string[], force: boolean) =>
+  invoke<RemoveResult>("remove_images", { profile, ids, force });
+export const unusedVolumes = (profile: string) => invoke<string[]>("unused_volumes", { profile });
+export const removeVolumes = (profile: string, names: string[]) =>
+  invoke<RemoveResult>("remove_volumes", { profile, names });
+
+// --- Streaming: logs and Colima start/stop ----------------------------------------
+// A Channel is a one-way pipe from Rust to this page: Rust calls `send`, and
+// `onmessage` runs here for every message.
+
+export interface LogLine {
+  stream: "stdout" | "stderr";
+  text: string;
+}
+export type LogEvent = { event: "lines"; data: LogLine[] } | { event: "end"; data: { error: string | null } };
+
+/** Start streaming logs. Returns a function that stops the stream. */
+export async function streamLogs(
+  profile: string,
+  id: string,
+  tail: string,
+  follow: boolean,
+  onEvent: (e: LogEvent) => void,
+): Promise<() => void> {
+  const channel = new Channel<LogEvent>();
+  channel.onmessage = onEvent;
+  const streamId = await invoke<number>("stream_logs", { profile, id, tail, follow, onEvent: channel });
+  return () => void invoke("stop_logs", { streamId });
+}
+
+export type ColimaEvent = { event: "line"; data: string } | { event: "done"; data: { success: boolean } };
+
+/** Run `colima start|stop|restart`; resolves when it finishes. */
+export function colimaAction(profile: string, action: "start" | "stop" | "restart", onEvent: (e: ColimaEvent) => void) {
+  const channel = new Channel<ColimaEvent>();
+  channel.onmessage = onEvent;
+  return invoke<void>("colima_action", { profile, action, onEvent: channel });
+}

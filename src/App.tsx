@@ -1,5 +1,7 @@
 import { useState } from "react";
 import { colimaInstances } from "./api";
+import { FeedbackProvider } from "./components/Feedback";
+import { RequirementsDialog } from "./components/RequirementsDialog";
 import { Sidebar } from "./components/Sidebar";
 import { usePolling } from "./hooks/usePolling";
 import { SectionId } from "./sections";
@@ -30,24 +32,29 @@ function App() {
   const instance = list.find((i) => i.name === profile);
 
   return (
-    <div className="shell">
-      <Sidebar
-        active={active}
-        onSelect={setActive}
-        instances={list}
-        profile={profile}
-        onProfileChange={setChosenProfile}
-      />
-      <main className="content">
-        {/* `key={profile}` resets a page's state when the profile changes. */}
-        {active === "dashboard" && <DashboardView key={profile} profile={profile} instance={instance} />}
-        {active === "containers" && <ContainersView key={profile} profile={profile} />}
-        {active === "images" && <ImagesView key={profile} profile={profile} />}
-        {active === "volumes" && <VolumesView key={profile} profile={profile} />}
-        {active === "networks" && <NetworksView key={profile} profile={profile} />}
-        {active === "colima" && <ColimaView instances={instances} />}
-      </main>
-    </div>
+    // FeedbackProvider gives every page toasts and confirmation dialogs.
+    <FeedbackProvider>
+      <div className="shell">
+        <Sidebar
+          active={active}
+          onSelect={setActive}
+          instances={list}
+          profile={profile}
+          onProfileChange={setChosenProfile}
+        />
+        <main className="content">
+          {/* `key={profile}` resets a page's state when the profile changes. */}
+          {active === "dashboard" && <DashboardView key={profile} profile={profile} instance={instance} />}
+          {active === "containers" && <ContainersView key={profile} profile={profile} />}
+          {active === "images" && <ImagesView key={profile} profile={profile} />}
+          {active === "volumes" && <VolumesView key={profile} profile={profile} />}
+          {active === "networks" && <NetworksView key={profile} profile={profile} />}
+          {active === "colima" && <ColimaView instances={instances} />}
+        </main>
+        {/* Shown on launch only if this Mac is missing something. */}
+        <RequirementsDialog />
+      </div>
+    </FeedbackProvider>
   );
 }
 

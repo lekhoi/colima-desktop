@@ -4,9 +4,20 @@ A small, native macOS dashboard for [Colima](https://github.com/abiosoft/colima)
 Docker Desktop-style experience (dashboard, stats, containers, images, volumes, networks)
 without Docker Desktop's licensing.
 
-> Status: read-only dashboard. It shows live data from your running Colima: a dashboard
-> with live CPU/memory per container, plus containers, images, volumes, networks and
-> Colima instances. Actions (start/stop, remove, logs) come later.
+## Features
+
+- **Dashboard:** Colima VM status, counts, live CPU/memory per running container.
+- **Containers:** start, stop, restart, remove (optionally with anonymous volumes).
+  Click a name for details (ports, mounts, networks, env, labels; pause/resume) and
+  **live logs** (follow, last N lines, search, auto-scroll).
+- **Images:** remove (with force), prune dangling or all unused images.
+- **Volumes:** remove, prune unused volumes.
+- **Networks:** list.
+- **Colima:** each profile's resources; start, stop and restart with colima's output shown live.
+- Every destructive action asks first and names exactly what will be affected. Results show
+  as toasts, including disk space reclaimed.
+- **Requirements check:** on a Mac without Apple Silicon, or without Colima installed, the
+  app opens a dialog explaining what's needed instead of failing.
 
 ## Stack, and why
 
@@ -16,7 +27,7 @@ without Docker Desktop's licensing.
 | Backend | Rust (in `src-tauri/`) | Runs natively with full system access. The UI calls Rust functions ("commands") through Tauri's `invoke()`. |
 | Frontend | React + TypeScript, built with Vite | Widely known, typed, quick hot-reload during development. |
 | Docker access | [`bollard`](https://crates.io/crates/bollard) crate | Talks to the Docker Engine API over Colima's socket (`~/.colima/default/docker.sock`) — containers, images, volumes, networks, stats, logs. |
-| Colima info | the `colima` CLI | Instances, status and VM settings by running `colima list --json` / `colima status --json`. |
+| Colima control | the `colima` CLI | Lists profiles (`colima list --json`, `colima status --json`) and runs `colima start/stop/restart`, streaming its output. |
 
 All dependencies are permissively licensed (MIT / Apache-2.0 / BSD / ISC). The project itself is MIT.
 
@@ -45,12 +56,25 @@ The app gets its data two ways:
 - **Refreshing:** each page polls its command: live stats every 3 s, lists every 5–10 s.
 - **Errors:** every command fails with `{ kind, message }` (`error.rs`), so the UI can show
   a friendly message like "Colima is not running" instead of a raw error.
+- **Streaming:** logs and `colima start/stop` output arrive line by line over a Tauri
+  `Channel` (a one-way pipe from Rust to the page) rather than all at once.
+- **Pruning** is two-step on purpose: the app first lists exactly which unused images or
+  volumes would go (nothing deleted), you confirm, and then it removes exactly that list.
+  Space reclaimed is measured from Docker's disk usage before and after.
 
-To check the backend against your own Colima without the UI (from `src-tauri/`):
+### Tests
+
+From `src-tauri/`:
 
 ```bash
-cargo test -- --ignored --nocapture
+cargo test                       # offline unit tests (prune selection, log line splitting)
+cargo test reads_colima -- --ignored --nocapture        # read everything from your running Colima
+cargo test actions_on_throwaway -- --ignored --nocapture
 ```
+
+The last one exercises every action, but only on throwaway resources named `cd-test*`
+plus a freshly pulled `hello-world` image. See the comment above it in `src-tauri/src/lib.rs`
+for the commands that create them first. It never touches anything else.
 
 ## Folder layout
 
@@ -65,15 +89,20 @@ cargo test -- --ignored --nocapture
 │   ├── format.ts         # Bytes / "3 days ago" / short ID helpers
 │   ├── sections.ts       # List of sidebar sections
 │   ├── hooks/
-│   │   └── usePolling.ts # Fetch now + every N seconds
-│   ├── components/       # Reusable pieces: Sidebar, DataTable (sortable/searchable),
-│   │                     #   Page, ErrorState, StateBadge
+│   │   ├── usePolling.ts # Fetch now + every N seconds
+│   │   └── useAction.ts  # Run an action: busy state, toast, refresh
+│   ├── components/       # Reusable pieces: Sidebar, DataTable (sortable/searchable), Page,
+│   │                     #   Modal, ConfirmDialog, Feedback (toasts), PruneDialog,
+│   │                     #   ContainerActions, LogViewer, RequirementsDialog, ...
 │   └── views/            # One file per sidebar section (Dashboard, Containers, ...)
 ├── src-tauri/            # Backend (Rust) + app config
 │   ├── src/main.rs       # Program entry; calls lib.rs
 │   ├── src/lib.rs        # Builds the Tauri app; the commands the UI can call
 │   ├── src/colima.rs     # Runs the colima CLI
 │   ├── src/docker.rs     # Reads Docker data over the socket (bollard)
+│   ├── src/actions.rs    # Container actions, details, remove/prune images & volumes
+│   ├── src/logs.rs       # Streams container logs
+│   ├── src/requirements.rs # Launch check: Apple Silicon? Colima installed?
 │   ├── src/error.rs      # Error type shared by all commands
 │   ├── Cargo.toml        # Rust dependencies
 │   ├── tauri.conf.json   # App name, window size, bundle settings
@@ -113,16 +142,24 @@ npm run tauri build -- --debug
 
 Output: `src-tauri/target/debug/bundle/macos/Colima Desktop.app`
 
-Build a release `.app` and `.dmg`:
+Build a release `.app` and `.dmg` that runs on both Apple Silicon and Intel Macs
+(a "universal" binary; Intel Macs only get the requirements dialog for now):
 
 ```bash
-npm run tauri build
+rustup target add x86_64-apple-darwin   # once
+npm run build:universal
 ```
 
-Output: `src-tauri/target/release/bundle/macos/` and `.../bundle/dmg/`
+Output: `src-tauri/target/universal-apple-darwin/release/bundle/macos/Colima Desktop.app`
+and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
 
-The build isn't code-signed, so the first time you open a copied `.app`, macOS may
-warn you; right-click → Open to allow it.
+### Running on another Mac
+
+The `.app` is self-contained (no Node, Rust or this folder needed). The other Mac needs
+Apple Silicon and Colima (`brew install colima docker`, then `colima start`).
+
+The build isn't signed with a Developer ID yet, so on another Mac, macOS blocks it the
+first time: try to open it, then System Settings → Privacy & Security → "Open Anyway".
 
 ## License
 

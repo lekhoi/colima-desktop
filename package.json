@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "build:universal": "tauri build --target universal-apple-darwin"
   },
   "dependencies": {
     "react": "^19.1.0",

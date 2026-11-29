@@ -3,18 +3,27 @@
 //! Tauri runs this code natively; the React UI calls the functions marked
 //! `#[tauri::command]` below with `invoke("command_name", { args })`.
 //!
-//! - `colima.rs` runs the `colima` CLI (instances, VM settings).
+//! - `requirements.rs` checks the Mac can run the app (Apple Silicon, Colima).
+//! - `colima.rs` runs the `colima` CLI (instances, start/stop).
 //! - `docker.rs` reads containers/images/... from Colima's Docker socket.
+//! - `actions.rs` changes things: container actions, removing/pruning.
+//! - `logs.rs` streams container logs.
 //! - `error.rs` is the shared error type the UI receives.
 //!
-//! Everything is read-only for now.
+//! Note on argument names: Tauri converts them to camelCase for JavaScript,
+//! so `remove_volumes` here is `removeVolumes` in `invoke(...)`.
 
+mod actions;
 mod colima;
 mod docker;
 mod error;
+mod logs;
+mod requirements;
 
 use error::{AppError, AppResult, ErrorKind};
 use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::State;
 
 /// A Colima instance plus, when it's running, extra details from
 /// `colima status`.
@@ -35,6 +44,13 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AppError::new(ErrorKind::Other, e.to_string()))?
 }
 
+// --- Startup checks ---------------------------------------------------------
+
+#[tauri::command]
+async fn check_requirements() -> AppResult<requirements::Requirements> {
+    blocking(|| Ok(requirements::check())).await
+}
+
 // --- Colima ----------------------------------------------------------------
 
 /// All Colima profiles with their resources and status.
@@ -53,6 +69,22 @@ async fn colima_instances() -> AppResult<Vec<InstanceDetail>> {
                 InstanceDetail { instance, details }
             })
             .collect())
+    })
+    .await
+}
+
+/// Start, stop or restart a Colima profile, streaming its output to the UI.
+/// Resolves when the command finishes.
+#[tauri::command]
+async fn colima_action(
+    profile: String,
+    action: String,
+    on_event: Channel<colima::ColimaEvent>,
+) -> AppResult<()> {
+    blocking(move || {
+        colima::run_streaming(&action, &profile, move |event| {
+            let _ = on_event.send(event);
+        })
     })
     .await
 }
@@ -89,20 +121,92 @@ async fn list_networks(profile: String) -> AppResult<Vec<docker::Network>> {
     docker::list_networks(&profile).await
 }
 
+// --- Docker actions ----------------------------------------------------------
+
+/// `action`: start | stop | restart | pause | unpause
+#[tauri::command]
+async fn container_action(profile: String, id: String, action: String) -> AppResult<()> {
+    actions::container_action(&profile, &id, &action).await
+}
+
+#[tauri::command]
+async fn remove_container(profile: String, id: String, force: bool, remove_volumes: bool) -> AppResult<()> {
+    actions::remove_container(&profile, &id, force, remove_volumes).await
+}
+
+#[tauri::command]
+async fn container_details(profile: String, id: String) -> AppResult<actions::ContainerDetails> {
+    actions::container_details(&profile, &id).await
+}
+
+#[tauri::command]
+async fn unused_images(profile: String, dangling_only: bool) -> AppResult<Vec<actions::PruneCandidate>> {
+    actions::unused_images(&profile, dangling_only).await
+}
+
+#[tauri::command]
+async fn remove_images(profile: String, ids: Vec<String>, force: bool) -> AppResult<actions::RemoveResult> {
+    actions::remove_images(&profile, ids, force).await
+}
+
+#[tauri::command]
+async fn unused_volumes(profile: String) -> AppResult<Vec<String>> {
+    actions::unused_volumes(&profile).await
+}
+
+#[tauri::command]
+async fn remove_volumes(profile: String, names: Vec<String>) -> AppResult<actions::RemoveResult> {
+    actions::remove_volumes(&profile, names).await
+}
+
+// --- Logs ------------------------------------------------------------------
+
+/// Start streaming a container's logs into `on_event`. Returns a stream id
+/// for `stop_logs`. `tail`: number of past lines, or "all".
+#[tauri::command]
+fn stream_logs(
+    streams: State<'_, logs::LogStreams>,
+    profile: String,
+    id: String,
+    tail: String,
+    follow: bool,
+    on_event: Channel<logs::LogEvent>,
+) -> AppResult<u32> {
+    logs::start(&streams, &profile, id, tail, follow, on_event)
+}
+
+#[tauri::command]
+fn stop_logs(streams: State<'_, logs::LogStreams>, stream_id: u32) {
+    streams.stop(stream_id);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         // Lets the UI open URLs/files with the system default app.
         .plugin(tauri_plugin_opener::init())
+        // Shared state: open log streams, so they can be stopped.
+        .manage(logs::LogStreams::default())
         // Register every command the UI is allowed to call.
         .invoke_handler(tauri::generate_handler![
+            check_requirements,
             colima_instances,
+            colima_action,
             engine_info,
             list_containers,
             container_stats,
             list_images,
             list_volumes,
             list_networks,
+            container_action,
+            remove_container,
+            container_details,
+            unused_images,
+            remove_images,
+            unused_volumes,
+            remove_volumes,
+            stream_logs,
+            stop_logs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -138,6 +242,95 @@ mod live_tests {
             // A profile that doesn't exist should give a friendly "not running" error.
             let err = docker::list_containers("no-such-profile").await.err().unwrap();
             println!("missing profile error: {}", serde_json::to_string(&err).unwrap());
+        });
+    }
+
+    /// Exercises every action, but ONLY on throwaway resources named `cd-test*`
+    /// plus a freshly pulled `hello-world` image. Create them first:
+    ///   docker pull hello-world
+    ///   docker volume create cd-test-vol
+    ///   docker run -d --name cd-test -v cd-test-vol:/data alpine sh -c 'while true; do date; sleep 1; done'
+    ///   docker run --name cd-test-hello hello-world
+    ///   docker tag alpine cd-test-image:latest
+    /// Then: `cargo test actions_on_throwaway -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn actions_on_throwaway_resources() {
+        use std::sync::{Arc, Mutex};
+        let p = "default";
+        tauri::async_runtime::block_on(async {
+            let state = |id: &'static str| async move {
+                actions::container_details(p, id).await.unwrap().state
+            };
+
+            // Container lifecycle
+            actions::container_action(p, "cd-test", "stop").await.unwrap();
+            assert_eq!(state("cd-test").await, "exited");
+            actions::container_action(p, "cd-test", "start").await.unwrap();
+            assert_eq!(state("cd-test").await, "running");
+            actions::container_action(p, "cd-test", "pause").await.unwrap();
+            assert_eq!(state("cd-test").await, "paused");
+            actions::container_action(p, "cd-test", "unpause").await.unwrap();
+            actions::container_action(p, "cd-test", "restart").await.unwrap();
+            assert_eq!(state("cd-test").await, "running");
+            println!("lifecycle ok");
+
+            let d = actions::container_details(p, "cd-test").await.unwrap();
+            assert!(d.mounts.iter().any(|m| m.source == "cd-test-vol"));
+            println!("details: cmd={:?} mounts={} networks={:?}", d.command, d.mounts.len(),
+                d.networks.iter().map(|n| &n.name).collect::<Vec<_>>());
+
+            // Logs: follow for ~2.5 s, then stop.
+            let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+            let sink = lines.clone();
+            let channel = Channel::new(move |body| {
+                if let tauri::ipc::InvokeResponseBody::Json(json) = body {
+                    sink.lock().unwrap().push(json);
+                }
+                Ok(())
+            });
+            let streams = logs::LogStreams::default();
+            let id = logs::start(&streams, p, "cd-test".into(), "3".into(), true, channel).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(2500));
+            streams.stop(id);
+            let got = lines.lock().unwrap().len();
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            assert_eq!(lines.lock().unwrap().len(), got, "no more events after stop");
+            let all = lines.lock().unwrap().join("\n");
+            assert!(all.contains("stderr") && all.contains("stdout"), "{all}");
+            println!("logs: {got} batches, e.g. {}", lines.lock().unwrap()[0]);
+
+            // Image removal: hello-world becomes unused once its container is gone.
+            let hello = docker::list_images(p).await.unwrap().into_iter()
+                .find(|i| i.tags.iter().any(|t| t == "hello-world:latest")).unwrap();
+            let before = actions::unused_images(p, false).await.unwrap();
+            assert!(!before.iter().any(|c| c.id == hello.id), "in use by cd-test-hello");
+            actions::remove_container(p, "cd-test-hello", false, false).await.unwrap();
+            let after = actions::unused_images(p, false).await.unwrap();
+            assert!(after.iter().any(|c| c.id == hello.id));
+            println!("unused images (preview only, nothing removed): {:?}",
+                after.iter().map(|c| &c.label).collect::<Vec<_>>());
+            let r = actions::remove_images(p, vec![hello.id.clone()], false).await.unwrap();
+            assert_eq!(r.removed, vec![hello.id]);
+            println!("removed hello-world, reclaimed {} bytes", r.reclaimed);
+
+            // Removing a tag only untags; the alpine image must still exist.
+            let r = actions::remove_images(p, vec!["cd-test-image:latest".into()], false).await.unwrap();
+            assert_eq!(r.removed.len(), 1);
+            assert!(docker::list_images(p).await.unwrap().iter().any(|i| i.tags.iter().any(|t| t == "alpine:latest")));
+            println!("untagged cd-test-image; alpine kept");
+
+            // A volume in use can't be removed...
+            let r = actions::remove_volumes(p, vec!["cd-test-vol".into()]).await.unwrap();
+            assert!(r.removed.is_empty() && r.failed.len() == 1);
+            println!("in-use volume refused: {}", r.failed[0].1);
+            assert!(!actions::unused_volumes(p).await.unwrap().contains(&"cd-test-vol".to_string()));
+            // ...until its container is removed (force: it's running).
+            actions::remove_container(p, "cd-test", true, true).await.unwrap();
+            assert!(actions::unused_volumes(p).await.unwrap().contains(&"cd-test-vol".to_string()));
+            let r = actions::remove_volumes(p, vec!["cd-test-vol".into()]).await.unwrap();
+            assert_eq!(r.removed, vec!["cd-test-vol".to_string()]);
+            println!("removed cd-test container and cd-test-vol");
         });
     }
 }
