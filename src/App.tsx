@@ -1,25 +1,51 @@
 import { useState } from "react";
+import { colimaInstances } from "./api";
 import { Sidebar } from "./components/Sidebar";
-import { SECTIONS, SectionId } from "./sections";
+import { usePolling } from "./hooks/usePolling";
+import { SectionId } from "./sections";
+import { ColimaView } from "./views/ColimaView";
+import { ContainersView } from "./views/ContainersView";
+import { DashboardView } from "./views/DashboardView";
+import { ImagesView } from "./views/ImagesView";
+import { NetworksView } from "./views/NetworksView";
+import { VolumesView } from "./views/VolumesView";
 import "./App.css";
 
-// App shell: sidebar on the left, the selected section on the right.
-// Each section is a placeholder until step 2 wires up real data.
+/**
+ * App shell: sidebar on the left, the selected section on the right.
+ *
+ * App also owns the "active Colima profile": which Colima VM's Docker engine
+ * the Docker pages read from. Unless you pick one in the sidebar, it's the
+ * first running instance (usually "default").
+ */
 function App() {
   const [active, setActive] = useState<SectionId>("dashboard");
-  const section = SECTIONS.find((s) => s.id === active)!;
+  const [chosenProfile, setChosenProfile] = useState<string>();
+
+  // Colima instances are needed by the sidebar, Dashboard and Colima page.
+  const instances = usePolling(colimaInstances, 10000);
+  const list = instances.data ?? [];
+  const profile =
+    chosenProfile ?? list.find((i) => i.status.toLowerCase() === "running")?.name ?? list[0]?.name ?? "default";
+  const instance = list.find((i) => i.name === profile);
 
   return (
     <div className="shell">
-      <Sidebar active={active} onSelect={setActive} />
+      <Sidebar
+        active={active}
+        onSelect={setActive}
+        instances={list}
+        profile={profile}
+        onProfileChange={setChosenProfile}
+      />
       <main className="content">
-        <header className="content-header">
-          <h1>{section.label}</h1>
-        </header>
-        <div className="placeholder">
-          <p>{section.description}</p>
-          <p className="muted">Coming soon.</p>
-        </div>
+        {/* `key={profile}` resets a page's state when the profile changes. */}
+        {active === "dashboard" && <DashboardView key={profile} profile={profile} instance={instance} />}
+        {active === "containers" && <ContainersView key={profile} profile={profile} />}
+        {active === "images" && <ImagesView key={profile} profile={profile} />}
+        {active === "volumes" && <VolumesView key={profile} profile={profile} />}
+        {active === "networks" && <NetworksView key={profile} profile={profile} />}
+        {active === "colima" && <ColimaView instances={instances} />}
       </main>
     </div>
   );
