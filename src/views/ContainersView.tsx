@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Container, listContainers } from "../api";
 import { ContainerActions } from "../components/ContainerActions";
 import { Column, DataTable } from "../components/DataTable";
@@ -50,13 +49,20 @@ const makeColumns = (profile: string, open: (id: string) => void, refresh: () =>
   },
 ];
 
+interface ContainersViewProps {
+  profile: string;
+  /** The container whose details are open, if any. Kept in App so that
+   *  clicking "Containers" in the sidebar always returns to the list. */
+  selected: string | undefined;
+  setSelected: (id: string | undefined) => void;
+}
+
 /**
  * All containers, including stopped ones. Refreshes every 5 s.
  * Clicking a name shows that container's details and logs.
  */
-export function ContainersView({ profile }: { profile: string }) {
+export function ContainersView({ profile, selected, setSelected }: ContainersViewProps) {
   const { data, error, loading, refresh } = usePolling(() => listContainers(profile), 5000, [profile]);
-  const [selected, setSelected] = useState<string>();
 
   if (selected) {
     return <ContainerDetailView profile={profile} id={selected} onBack={() => { setSelected(undefined); refresh(); }} />;

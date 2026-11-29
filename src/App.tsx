@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { colimaInstances } from "./api";
 import { FeedbackProvider } from "./components/Feedback";
 import { RequirementsDialog } from "./components/RequirementsDialog";
@@ -22,6 +22,23 @@ import "./App.css";
  */
 function App() {
   const [active, setActive] = useState<SectionId>("dashboard");
+  // Container whose details page is open. Lives here (not in ContainersView)
+  // so a sidebar click can always take you back to a section's main list.
+  const [openContainer, setOpenContainer] = useState<string>();
+
+  const navigate = (section: SectionId) => {
+    setActive(section);
+    setOpenContainer(undefined);
+  };
+
+  // Cmd+[ goes back from a container's page to the list, like in Finder.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey && e.key === "[") setOpenContainer(undefined);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   const [chosenProfile, setChosenProfile] = useState<string>();
 
   // Colima instances are needed by the sidebar, Dashboard and Colima page.
@@ -37,7 +54,7 @@ function App() {
       <div className="shell">
         <Sidebar
           active={active}
-          onSelect={setActive}
+          onSelect={navigate}
           instances={list}
           profile={profile}
           onProfileChange={setChosenProfile}
@@ -45,7 +62,9 @@ function App() {
         <main className="content">
           {/* `key={profile}` resets a page's state when the profile changes. */}
           {active === "dashboard" && <DashboardView key={profile} profile={profile} instance={instance} />}
-          {active === "containers" && <ContainersView key={profile} profile={profile} />}
+          {active === "containers" && (
+            <ContainersView key={profile} profile={profile} selected={openContainer} setSelected={setOpenContainer} />
+          )}
           {active === "images" && <ImagesView key={profile} profile={profile} />}
           {active === "volumes" && <VolumesView key={profile} profile={profile} />}
           {active === "networks" && <NetworksView key={profile} profile={profile} />}

@@ -20,7 +20,7 @@ export function ContainerDetailView({ profile, id, onBack }: Props) {
 
   return (
     <>
-      <button className="link-button" onClick={onBack}>← Containers</button>
+      <button className="link-button" onClick={onBack} title="Back to the list (⌘[)">← Containers</button>
       <header className="content-header">
         <div>
           <h1>
