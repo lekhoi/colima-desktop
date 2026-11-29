@@ -17,6 +17,17 @@
   --red-bg: #fee2e2;
   --log-bg: #0f1115;
   --log-text: #d6d9de;
+  /* Accent colours for icons (light mode) */
+  --c-green: #16a34a;
+  --c-amber: #d97706;
+  --c-blue: #2563eb;
+  --c-violet: #7c3aed;
+  --c-teal: #0d9488;
+  --c-indigo: #4f46e5;
+  --c-cyan: #0891b2;
+  --c-yellow: #ca8a04;
+  --c-slate: #475569;
+  --c-red: #dc2626;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: 14px;
   color: var(--text);
@@ -40,6 +51,17 @@
     --grey-bg: #2d2f33;
     --red: #f87171;
     --red-bg: #450a0a;
+    /* Brighter versions so icons stay readable on dark backgrounds */
+    --c-green: #4ade80;
+    --c-amber: #fbbf24;
+    --c-blue: #60a5fa;
+    --c-violet: #a78bfa;
+    --c-teal: #2dd4bf;
+    --c-indigo: #818cf8;
+    --c-cyan: #22d3ee;
+    --c-yellow: #facc15;
+    --c-slate: #94a3b8;
+    --c-red: #f87171;
   }
 }
 
@@ -90,7 +112,11 @@ body { margin: 0; }
 }
 
 .nav-item:hover { background: var(--border); }
-.nav-item.active { background: var(--accent-bg); color: var(--accent); font-weight: 500; }
+.nav-item.active {
+  background: color-mix(in srgb, var(--nav-color, var(--accent)) 14%, transparent);
+  color: var(--text);
+  font-weight: 500;
+}
 
 .content {
   flex: 1;
@@ -301,8 +327,25 @@ select { font: inherit; }
 }
 .icon-button:hover:not(:disabled) { background: var(--grey-bg); border-color: var(--muted); }
 .icon-button:disabled { opacity: 0.45; cursor: default; }
-.icon-button.danger { color: var(--red); }
-.icon-button.danger:hover:not(:disabled) { background: var(--red-bg); border-color: var(--red); }
+/* Coloured icons: the icon takes the tone colour; hovering adds a soft tint
+   of the same colour (color-mix blends it with the background). */
+.icon-button.tone-success { --tone: var(--c-green); }
+.icon-button.tone-warning { --tone: var(--c-amber); }
+.icon-button.tone-info { --tone: var(--c-blue); }
+.icon-button.tone-accent { --tone: var(--c-indigo); }
+.icon-button.tone-pause { --tone: var(--c-yellow); }
+.icon-button.tone-danger { --tone: var(--c-red); }
+.icon-button[class*="tone-"]:not(.tone-normal) {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 9%, var(--bg));
+  border-color: color-mix(in srgb, var(--tone) 25%, var(--border));
+}
+.icon-button[class*="tone-"]:not(.tone-normal):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--tone) 18%, var(--bg));
+  border-color: color-mix(in srgb, var(--tone) 60%, var(--border));
+}
+/* Disabled: grey, no tint. */
+.icon-button:disabled[class*="tone-"] { color: var(--muted); background: var(--bg); border-color: var(--border); }
 .icon-button.spacer { visibility: hidden; }
 /* Thin line + extra space before destructive buttons. */
 .icon-divider { width: 1px; height: 20px; background: var(--border); margin: 0 6px; }
@@ -313,4 +356,7 @@ select { font: inherit; }
 }
 .spin { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.nav-icon { flex-shrink: 0; opacity: 0.85; }
+.nav-icon { flex-shrink: 0; }
+
+/* Dashboard tile icons */
+.tile-head { display: flex; align-items: center; gap: 6px; }

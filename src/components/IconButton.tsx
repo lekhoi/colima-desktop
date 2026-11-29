@@ -1,6 +1,8 @@
 import { LoaderCircle, LucideIcon } from "lucide-react";
 import { useState } from "react";
 
+export type Tone = "normal" | "success" | "warning" | "pause" | "info" | "accent" | "danger";
+
 interface IconButtonProps {
   icon: LucideIcon;
   /** Shown as a tooltip and read by screen readers. */
@@ -9,8 +11,13 @@ interface IconButtonProps {
   disabled?: boolean;
   /** Show a spinner instead of the icon (action in progress). */
   busy?: boolean;
-  /** "danger" = red, for destructive actions like Remove. */
-  tone?: "normal" | "danger";
+  /**
+   * Colour of the icon, by what the action does:
+   * success = green (start), warning = amber (stop), pause = yellow,
+   * info = blue (restart), accent = indigo (view logs), danger = red (remove).
+   * Red is kept for destructive actions only.
+   */
+  tone?: Tone;
 }
 
 /**
@@ -32,7 +39,7 @@ export function IconButton({ icon: Icon, label, onClick, disabled, busy, tone = 
     <>
       <button
         type="button"
-        className={tone === "danger" ? "icon-button danger" : "icon-button"}
+        className={`icon-button tone-${tone}`}
         aria-label={label}
         disabled={disabled || busy}
         onClick={() => {

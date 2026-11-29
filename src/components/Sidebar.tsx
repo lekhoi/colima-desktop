@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { ColimaInstance } from "../api";
 import { SECTIONS, SectionId } from "../sections";
 
@@ -23,9 +24,10 @@ export function Sidebar({ active, onSelect, instances, profile, onProfileChange 
           <li key={s.id}>
             <button
               className={s.id === active ? "nav-item active" : "nav-item"}
+              style={{ "--nav-color": s.color } as CSSProperties}
               onClick={() => onSelect(s.id)}
             >
-              <s.icon className="nav-icon" size={16} aria-hidden />
+              <s.icon className="nav-icon" size={16} color={s.color} aria-hidden />
               {s.label}
             </button>
           </li>

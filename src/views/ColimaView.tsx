@@ -101,11 +101,11 @@ export function ColimaView({ instances }: { instances: Polled<ColimaInstance[]> 
               <div className="icon-actions card-actions">
                 {running ? (
                   <>
-                    <IconButton icon={Power} label="Stop Colima" disabled={working} onClick={() => ask(i.name, "stop")} />
-                    <IconButton icon={RotateCw} label="Restart Colima" disabled={working} onClick={() => ask(i.name, "restart")} />
+                    <IconButton icon={Power} label="Stop Colima" tone="warning" disabled={working} onClick={() => ask(i.name, "stop")} />
+                    <IconButton icon={RotateCw} label="Restart Colima" tone="info" disabled={working} onClick={() => ask(i.name, "restart")} />
                   </>
                 ) : (
-                  <IconButton icon={Play} label="Start Colima" busy={working} onClick={() => start(i.name, "start")} />
+                  <IconButton icon={Play} label="Start Colima" tone="success" busy={working} onClick={() => start(i.name, "start")} />
                 )}
               </div>
             </section>

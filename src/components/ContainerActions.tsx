@@ -25,6 +25,7 @@ interface Props {
  *
  *   [Start|Stop] [Restart] [Pause|Resume] [Logs]  │  [Remove]
  *
+ * Colours hint at what each does (green start, amber stop, blue restart).
  * Remove is red, last, and set apart by a divider so it's hard to hit by
  * accident; it also asks for confirmation. Start/Stop/Restart don't ask:
  * they're easy to undo, and asking every time trains people to click
@@ -66,24 +67,24 @@ export function ContainerActions({ profile, id, name, state, onChanged, onRemove
   return (
     <div className="icon-actions">
       {running || paused ? (
-        <IconButton icon={Square} label="Stop" busy={busy("stop")} onClick={() => act("stop", "stopped")} {...common} />
+        <IconButton icon={Square} label="Stop" tone="warning" busy={busy("stop")} onClick={() => act("stop", "stopped")} {...common} />
       ) : (
-        <IconButton icon={Play} label="Start" busy={busy("start")} onClick={() => act("start", "started")} {...common} />
+        <IconButton icon={Play} label="Start" tone="success" busy={busy("start")} onClick={() => act("start", "started")} {...common} />
       )}
       {running ? (
-        <IconButton icon={RotateCw} label="Restart" busy={busy("restart")} onClick={() => act("restart", "restarted")} {...common} />
+        <IconButton icon={RotateCw} label="Restart" tone="info" busy={busy("restart")} onClick={() => act("restart", "restarted")} {...common} />
       ) : (
         <IconSpacer />
       )}
       {!compact &&
         (running ? (
-          <IconButton icon={Pause} label="Pause" busy={busy("pause")} onClick={() => act("pause", "paused")} {...common} />
+          <IconButton icon={Pause} label="Pause" tone="pause" busy={busy("pause")} onClick={() => act("pause", "paused")} {...common} />
         ) : paused ? (
-          <IconButton icon={Play} label="Resume" busy={busy("unpause")} onClick={() => act("unpause", "resumed")} {...common} />
+          <IconButton icon={Play} label="Resume" tone="success" busy={busy("unpause")} onClick={() => act("unpause", "resumed")} {...common} />
         ) : (
           <IconSpacer />
         ))}
-      {onOpen && <IconButton icon={ScrollText} label="Logs & details" onClick={onOpen} />}
+      {onOpen && <IconButton icon={ScrollText} label="Logs & details" tone="accent" onClick={onOpen} />}
       <span className="icon-divider" aria-hidden />
       <IconButton icon={Trash2} label="Remove" tone="danger" busy={busy("remove")} onClick={askRemove} {...common} />
     </div>

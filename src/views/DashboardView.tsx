@@ -1,3 +1,4 @@
+import { Box, Cpu, HardDrive, Layers, LucideIcon, MemoryStick, Network } from "lucide-react";
 import { ColimaInstance, containerStats, engineInfo, listNetworks, listVolumes } from "../api";
 import { Column, DataTable } from "../components/DataTable";
 import { ErrorState } from "../components/ErrorState";
@@ -50,11 +51,22 @@ const statColumns: Column<ContainerStats>[] = [
   },
 ];
 
-/** A labelled number tile. */
-function Tile({ label, value, sub }: { label: string; value: string | number; sub?: string }) {
+interface TileProps {
+  label: string;
+  value: string | number;
+  sub?: string;
+  icon: LucideIcon;
+  color: string;
+}
+
+/** A labelled number tile with a small coloured icon. */
+function Tile({ label, value, sub, icon: Icon, color }: TileProps) {
   return (
     <div className="tile">
-      <div className="muted small">{label}</div>
+      <div className="tile-head muted small">
+        <Icon size={14} color={color} aria-hidden />
+        {label}
+      </div>
       <div className="tile-value">{value}</div>
       {sub && <div className="muted small">{sub}</div>}
     </div>
@@ -112,19 +124,25 @@ export function DashboardView({ profile, instance }: DashboardProps) {
         <>
           <div className="tiles">
             <Tile
+              icon={Box}
+              color="var(--c-blue)"
               label="Containers"
               value={e ? e.containers_running + e.containers_paused + e.containers_stopped : "–"}
               sub={e && `${e.containers_running} running · ${e.containers_stopped} stopped`}
             />
-            <Tile label="Images" value={e?.images ?? "–"} />
-            <Tile label="Volumes" value={counts.data?.volumes ?? "–"} />
-            <Tile label="Networks" value={counts.data?.networks ?? "–"} />
+            <Tile icon={Layers} color="var(--c-violet)" label="Images" value={e?.images ?? "–"} />
+            <Tile icon={HardDrive} color="var(--c-teal)" label="Volumes" value={counts.data?.volumes ?? "–"} />
+            <Tile icon={Network} color="var(--c-cyan)" label="Networks" value={counts.data?.networks ?? "–"} />
             <Tile
+              icon={Cpu}
+              color="var(--c-indigo)"
               label="Container CPU"
               value={stats.data ? `${totalCpu.toFixed(1)}%` : "–"}
               sub={e ? `of ${e.cpus * 100}% (${e.cpus} cores)` : undefined}
             />
             <Tile
+              icon={MemoryStick}
+              color="var(--c-amber)"
               label="Container memory"
               value={stats.data ? formatBytes(totalMem) : "–"}
               sub={e ? `of ${formatBytes(e.memory)}` : undefined}
