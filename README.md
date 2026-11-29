@@ -45,10 +45,8 @@ If either is missing, the app tells you on launch instead of failing.
    [Releases](../../releases) page.
 2. Open it and drag **Colima Desktop** to Applications.
 
-> **Unsigned build:** releases aren't signed with an Apple Developer ID yet, so macOS
-> blocks the app the first time. Try to open it, then go to **System Settings → Privacy &
-> Security** and click **Open Anyway**. Or, in Terminal:
-> `xattr -dr com.apple.quarantine "/Applications/Colima Desktop.app"`
+Releases are signed with an Apple Developer ID and notarised by Apple, so the app opens
+normally with no security warnings.
 
 ## Build from source
 
@@ -92,8 +90,9 @@ and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
 
 ### Signing a release
 
-Releases are signed with an Apple Developer ID and notarised, so macOS opens them without
-warnings. With the one-time setup described at the top of `scripts/release.sh` done:
+Release builds are signed with a Developer ID and notarised by Apple. With the one-time
+setup described at the top of `scripts/release.sh` done (a Developer ID Application
+certificate in your keychain and a saved `notarytool` profile):
 
 ```bash
 scripts/release.sh
