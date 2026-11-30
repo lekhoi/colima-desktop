@@ -3,7 +3,11 @@
 //! Tauri runs this code natively; the React UI calls the functions marked
 //! `#[tauri::command]` below with `invoke("command_name", { args })`.
 //!
-//! - `requirements.rs` checks the Mac can run the app (Apple Silicon, Colima).
+//! - `setup.rs` is the first-run setup: what's on this Mac, using the Colima
+//!   built into the app, the opt-ins, and "Remove everything".
+//! - `runtime.rs` decides which `colima` to run (built-in or Homebrew) and
+//!   points the built-in one at `~/.colima-desktop`.
+//! - `settings.rs` is the app's settings file.
 //! - `colima.rs` runs the `colima` CLI (instances, start/stop).
 //! - `docker.rs` reads containers/images/... from Colima's Docker socket.
 //! - `actions.rs` changes things: container actions, removing/pruning.
@@ -18,12 +22,16 @@ mod colima;
 mod docker;
 mod error;
 mod logs;
-mod requirements;
+mod runtime;
+mod settings;
+mod setup;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use error::{AppError, AppResult, ErrorKind};
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri::State;
+use tauri::{Emitter, Manager, RunEvent, State};
 
 /// A Colima instance plus, when it's running, extra details from
 /// `colima status`.
@@ -44,11 +52,48 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AppError::new(ErrorKind::Other, e.to_string()))?
 }
 
-// --- Startup checks ---------------------------------------------------------
+// --- First-run setup and settings ---------------------------------------------
 
 #[tauri::command]
-async fn check_requirements() -> AppResult<requirements::Requirements> {
-    blocking(|| Ok(requirements::check())).await
+async fn detect_setup() -> AppResult<setup::Detection> {
+    blocking(|| Ok(setup::detect())).await
+}
+
+/// Keep using the Colima the user installed (e.g. with Homebrew).
+#[tauri::command]
+async fn use_system_colima() -> AppResult<settings::Settings> {
+    blocking(setup::use_system).await
+}
+
+/// Create and start the Colima built into the app, streaming its output.
+#[tauri::command]
+async fn setup_bundled(options: setup::BundledOptions, on_event: Channel<colima::ColimaEvent>) -> AppResult<()> {
+    blocking(move || setup::setup_bundled(options, move |e| { let _ = on_event.send(e); })).await
+}
+
+/// Turn the opt-ins on or off. `what`: "docker_context" | "shell_path" | "keep_running_on_quit".
+#[tauri::command]
+async fn set_option(what: String, enabled: bool) -> AppResult<settings::Settings> {
+    blocking(move || match (what.as_str(), enabled) {
+        ("docker_context", true) => setup::add_docker_context("default"),
+        ("docker_context", false) => setup::remove_docker_context(&setup::context_name("default")),
+        ("shell_path", true) => setup::add_to_shell_path(),
+        ("shell_path", false) => setup::remove_from_shell_path(),
+        ("keep_running_on_quit", on) => settings::update(|s| s.keep_running_on_quit = on),
+        _ => Err(AppError::new(ErrorKind::Other, format!("Unknown option: {what}"))),
+    })
+    .await
+}
+
+/// Undo everything the app did on this Mac. The UI quits the app afterwards.
+#[tauri::command]
+async fn remove_everything(on_event: Channel<colima::ColimaEvent>) -> AppResult<setup::RemovalReport> {
+    blocking(move || setup::remove_everything(move |e| { let _ = on_event.send(e); })).await
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 // --- Colima ----------------------------------------------------------------
@@ -189,7 +234,12 @@ pub fn run() {
         .manage(logs::LogStreams::default())
         // Register every command the UI is allowed to call.
         .invoke_handler(tauri::generate_handler![
-            check_requirements,
+            detect_setup,
+            use_system_colima,
+            setup_bundled,
+            set_option,
+            remove_everything,
+            quit_app,
             colima_instances,
             colima_action,
             engine_info,
@@ -208,8 +258,39 @@ pub fn run() {
             stream_logs,
             stop_logs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .setup(|app| {
+            // Tell runtime.rs where the bundled colima/lima/docker are.
+            if let Ok(dir) = app.path().resource_dir() {
+                runtime::init(dir);
+            }
+            // Keep the Terminal `docker` pointing at this copy of the app,
+            // in case it was moved since last time.
+            if settings::get().shell_path {
+                let _ = setup::write_docker_shim();
+            }
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Quitting: stop the app's own Colima VMs first (unless the user
+            // chose to keep them running), so nothing is left running in the
+            // background. The UI shows "Stopping Colima…" meanwhile.
+            static STOPPING: AtomicBool = AtomicBool::new(false);
+            if let RunEvent::ExitRequested { api, code: None, .. } = event {
+                let wants_stop = runtime::mode() == Some(settings::Mode::Bundled)
+                    && !settings::get().keep_running_on_quit;
+                if wants_stop && !STOPPING.swap(true, Ordering::SeqCst) {
+                    api.prevent_exit();
+                    let _ = app.emit("quitting", ());
+                    let handle = app.clone();
+                    std::thread::spawn(move || {
+                        setup::stop_on_quit();
+                        handle.exit(0);
+                    });
+                }
+            }
+        });
 }
 
 /// Live checks against a real Colima on this Mac. Skipped by default; run with

@@ -1,7 +1,9 @@
+import { listen } from "@tauri-apps/api/event";
 import { useEffect, useState } from "react";
 import { colimaInstances } from "./api";
 import { FeedbackProvider } from "./components/Feedback";
-import { RequirementsDialog } from "./components/RequirementsDialog";
+import { Modal } from "./components/Modal";
+import { SetupWizard } from "./components/SetupWizard";
 import { Sidebar } from "./components/Sidebar";
 import { usePolling } from "./hooks/usePolling";
 import { SectionId } from "./sections";
@@ -10,6 +12,7 @@ import { ContainersView } from "./views/ContainersView";
 import { DashboardView } from "./views/DashboardView";
 import { ImagesView } from "./views/ImagesView";
 import { NetworksView } from "./views/NetworksView";
+import { SettingsView } from "./views/SettingsView";
 import { VolumesView } from "./views/VolumesView";
 import "./App.css";
 
@@ -41,6 +44,14 @@ function App() {
   }, []);
   const [chosenProfile, setChosenProfile] = useState<string>();
 
+  // When the app quits it first stops its own Colima VM (see lib.rs); the
+  // Rust side sends "quitting" so we can say why it takes a few seconds.
+  const [quitting, setQuitting] = useState(false);
+  useEffect(() => {
+    const off = listen("quitting", () => setQuitting(true));
+    return () => void off.then((f) => f());
+  }, []);
+
   // Colima instances are needed by the sidebar, Dashboard and Colima page.
   const instances = usePolling(colimaInstances, 10000);
   const list = instances.data ?? [];
@@ -69,9 +80,16 @@ function App() {
           {active === "volumes" && <VolumesView key={profile} profile={profile} />}
           {active === "networks" && <NetworksView key={profile} profile={profile} />}
           {active === "colima" && <ColimaView instances={instances} />}
+          {active === "settings" && <SettingsView />}
         </main>
-        {/* Shown on launch only if this Mac is missing something. */}
-        <RequirementsDialog />
+        {/* First-run setup; shows nothing once Colima is set up. */}
+        <SetupWizard onDone={instances.refresh} />
+        {quitting && (
+          <Modal title="Stopping Colima…" actions={null}>
+            <p>Shutting down the Colima VM so nothing keeps running after Colima Desktop quits.</p>
+            <p className="muted small">To keep Docker running after quitting, change this in Settings.</p>
+          </Modal>
+        )}
       </div>
     </FeedbackProvider>
   );

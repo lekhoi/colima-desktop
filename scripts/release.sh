@@ -27,6 +27,18 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 echo "Signing as: $IDENTITY"
 
+# The bundled Colima runtime (colima, limactl, docker) is copied into the app
+# as resources, which Tauri doesn't sign. Apple's notary service rejects any
+# unsigned program inside the app, so sign each one first with the hardened
+# runtime. limactl keeps its virtualization entitlement or VMs won't start.
+scripts/fetch-runtime.sh
+RUNTIME=src-tauri/runtime/bin
+for bin in colima docker; do
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$RUNTIME/$bin"
+done
+codesign --force --options runtime --timestamp --sign "$IDENTITY" \
+  --entitlements src-tauri/entitlements/limactl.plist "$RUNTIME/limactl"
+
 # Tauri signs the app (with the hardened runtime) when this is set.
 export APPLE_SIGNING_IDENTITY="$IDENTITY"
 npm run build:universal
@@ -45,5 +57,7 @@ xcrun stapler staple "$DMG"
 
 echo "Checking..."
 codesign --verify --deep --strict "$APP"
+codesign -d --entitlements - "$APP/Contents/Resources/runtime/bin/limactl" 2>/dev/null \
+  | grep -q com.apple.security.virtualization || { echo "limactl lost its entitlement" >&2; exit 1; }
 spctl --assess --type open --context context:primary-signature -v "$DMG"
 echo "Done: $DMG"
