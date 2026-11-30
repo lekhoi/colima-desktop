@@ -26,7 +26,8 @@ who run Docker through Colima instead of Docker Desktop.
   as toasts, including disk space reclaimed.
 - **Sets up Colima for you:** on first launch, use the Colima you already have, or let the
   app run its own built-in copy. Nothing is installed system-wide, and
-  **Settings → Remove everything** leaves no trace. See
+  **Settings → Remove everything** leaves no trace. You choose when `docker` uses it:
+  in your project folders (default), everywhere, or only with `--context colima-desktop`. See
   [docs/first-run-setup.md](docs/first-run-setup.md).
 
 ## Requirements
@@ -34,7 +35,7 @@ who run Docker through Colima instead of Docker Desktop.
 - A Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or newer
   (Intel Macs aren't supported: macOS itself shows that the app isn't supported on that Mac)
 
-That's all: Colima, Lima and the Docker CLI are built into the app. If you already use
+That's all: Colima, Lima, the Docker CLI, Compose and Buildx are built into the app. If you already use
 [Colima](https://github.com/abiosoft/colima) from Homebrew, the app can use that instead.
 
 ## Install

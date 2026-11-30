@@ -68,13 +68,37 @@ fn docker_config_dir() -> PathBuf {
     settings::data_dir().join("docker")
 }
 
+/// `.../Contents/Resources/runtime/cli-plugins`: docker-compose and docker-buildx.
+pub fn bundled_plugins_dir() -> Option<PathBuf> {
+    bundled_dir().map(|d| d.join("cli-plugins"))
+}
+
 /// Create the folders bundled mode needs. Colima only honours `COLIMA_HOME`
 /// if the folder already exists.
 pub fn ensure_dirs() -> AppResult<()> {
     for dir in [colima_home_bundled(), cache_dir(), docker_config_dir()] {
         std::fs::create_dir_all(&dir).map_err(settings::io_error)?;
     }
-    Ok(())
+    point_docker_at_plugins()
+}
+
+/// Our private docker config (`DOCKER_CONFIG`) gets `cliPluginsExtraDirs`
+/// pointing at the bundled plugins, so `docker compose` / `docker buildx`
+/// work for the bundled docker. Other keys (colima's context) are kept.
+/// Checked every time, so it follows the app if it's moved.
+fn point_docker_at_plugins() -> AppResult<()> {
+    let Some(plugins) = bundled_plugins_dir() else { return Ok(()) };
+    let file = docker_config_dir().join("config.json");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let mut config: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&text).unwrap_or_default();
+    let wanted = serde_json::json!([plugins.display().to_string()]);
+    if config.get("cliPluginsExtraDirs") == Some(&wanted) {
+        return Ok(());
+    }
+    config.insert("cliPluginsExtraDirs".into(), wanted);
+    let json = serde_json::to_string_pretty(&config).expect("config serialises");
+    std::fs::write(&file, json).map_err(settings::io_error)
 }
 
 // --- A system-installed Colima -------------------------------------------------

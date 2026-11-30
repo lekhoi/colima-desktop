@@ -71,18 +71,22 @@ async fn setup_bundled(options: setup::BundledOptions, on_event: Channel<colima:
     blocking(move || setup::setup_bundled(options, move |e| { let _ = on_event.send(e); })).await
 }
 
-/// Turn the opt-ins on or off. `what`: "docker_context" | "shell_path" | "keep_running_on_quit".
+/// Turn the opt-ins on or off. `what`: "shell_path" | "keep_running_on_quit".
 #[tauri::command]
 async fn set_option(what: String, enabled: bool) -> AppResult<settings::Settings> {
     blocking(move || match (what.as_str(), enabled) {
-        ("docker_context", true) => setup::add_docker_context("default"),
-        ("docker_context", false) => setup::remove_docker_context(&setup::context_name("default")),
         ("shell_path", true) => setup::add_to_shell_path(),
         ("shell_path", false) => setup::remove_from_shell_path(),
         ("keep_running_on_quit", on) => settings::update(|s| s.keep_running_on_quit = on),
         _ => Err(AppError::new(ErrorKind::Other, format!("Unknown option: {what}"))),
     })
     .await
+}
+
+/// Choose when `docker` uses the built-in Colima.
+#[tauri::command]
+async fn set_docker_scope(scope: settings::DockerScope) -> AppResult<settings::Settings> {
+    blocking(move || setup::set_docker_scope(scope)).await
 }
 
 /// Undo everything the app did on this Mac. The UI quits the app afterwards.
@@ -238,6 +242,7 @@ pub fn run() {
             use_system_colima,
             setup_bundled,
             set_option,
+            set_docker_scope,
             remove_everything,
             quit_app,
             colima_instances,
@@ -265,8 +270,15 @@ pub fn run() {
             }
             // Keep the Terminal `docker` pointing at this copy of the app,
             // in case it was moved since last time.
-            if settings::get().shell_path {
+            let s = settings::get();
+            if s.shell_path {
                 let _ = setup::write_docker_shim();
+            }
+            if s.mode == Some(settings::Mode::Bundled) {
+                // Plugins path in our docker config, and the folder list the
+                // zsh hook reads, both kept current.
+                let _ = runtime::ensure_dirs();
+                let _ = setup::write_shared_folders_file(&s.shared_folders);
             }
             Ok(())
         })

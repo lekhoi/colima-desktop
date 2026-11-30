@@ -6,15 +6,19 @@
 //!
 //! The rule for bundled mode is *leave no trace*: programs stay inside the
 //! app, data stays in `~/.colima-desktop`. The only changes outside that
-//! folder are two opt-ins, both recorded in settings.json so they can be
-//! undone exactly:
+//! folder are these, all recorded in settings.json so they can be undone
+//! exactly:
 //!   - a `colima-desktop` Docker context in `~/.docker` (so the docker CLI,
-//!     VS Code and other tools can find the engine), and
-//!   - a marked block in `~/.zprofile` that adds a `docker` command to the
-//!     *end* of the Terminal PATH (so an existing docker still wins).
+//!     VS Code and other tools can find the engine),
+//!   - when `docker` uses it (`DockerScope`): only with `--context`, inside
+//!     the shared folders (a zsh hook), or everywhere (it becomes the current
+//!     context; the previous one is restored when that's undone),
+//!   - one marked block in `~/.zprofile` holding the hook and/or a line that
+//!     adds a `docker` command to the *end* of the Terminal PATH (so an
+//!     existing docker still wins).
 //!
-//! Never touched: `/var/run/docker.sock`, the current Docker context, the
-//! user's own `~/.colima`, system folders, login items, admin rights.
+//! Never touched: `/var/run/docker.sock`, the user's own `~/.colima`,
+//! system folders, login items, admin rights.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::colima::{self, ColimaEvent};
 use crate::error::{AppError, AppResult, ErrorKind};
 use crate::runtime;
-use crate::settings::{self, io_error, Mode, Settings};
+use crate::settings::{self, io_error, DockerScope, Mode, Settings};
 
 // --- What's on this Mac ------------------------------------------------------
 
@@ -56,6 +60,8 @@ pub struct Detection {
     /// Usual project folders that exist on this Mac (absolute paths), offered
     /// as the folders to share with the VM.
     pub folder_suggestions: Vec<String>,
+    /// A docker command the user installed (Homebrew, Docker Desktop…), if any.
+    pub docker_command: Option<String>,
 }
 
 /// Usual places people keep code. None are macOS-protected folders (unlike
@@ -98,6 +104,7 @@ pub fn detect() -> Detection {
             .map(|p| p.display().to_string())
             .collect(),
         home: home.display().to_string(),
+        docker_command: runtime::find_system_binary("docker").map(|p| p.display().to_string()),
     }
 }
 
@@ -119,7 +126,8 @@ pub struct BundledOptions {
     pub memory: u32,
     /// GiB
     pub disk: u32,
-    pub add_docker_context: bool,
+    /// When `docker` uses this engine.
+    pub docker_scope: DockerScope,
     pub add_to_shell_path: bool,
     /// Folders containers can use (`docker run -v`, Compose bind mounts),
     /// shared writable. Empty shares nothing.
@@ -165,9 +173,8 @@ pub fn setup_bundled(
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     colima::run_streaming_args(&args, on_event)?;
 
-    if options.add_docker_context || options.add_to_shell_path {
-        add_docker_context("default")?;
-    }
+    save_shared_folders(&options.mounts)?;
+    set_docker_scope(options.docker_scope)?;
     if options.add_to_shell_path {
         add_to_shell_path()?;
     }
@@ -197,18 +204,26 @@ fn prepare_mounts(mounts: &[String], home: &Path) -> AppResult<()> {
     Ok(())
 }
 
-// --- Opt-in 1: a Docker context in ~/.docker --------------------------------------
+// --- The colima-desktop Docker context in the user's ~/.docker ---------------------
 
 /// "colima-desktop" for the default profile, "colima-desktop-<name>" otherwise.
 pub fn context_name(profile: &str) -> String {
     if profile == "default" { "colima-desktop".into() } else { format!("colima-desktop-{profile}") }
 }
 
-/// The bundled docker CLI, but using the user's normal `~/.docker` (not
-/// the app's private one), because that's where these opt-ins belong.
+/// The user's docker config folder: `$DOCKER_CONFIG` if the app was started
+/// with one, else `~/.docker`. This is where the opt-ins belong (not the
+/// app's private config).
+fn user_docker_config() -> PathBuf {
+    std::env::var_os("DOCKER_CONFIG")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| settings::home_dir().join(".docker"))
+}
+
+/// The bundled docker CLI, using the user's docker config.
 fn user_docker() -> AppResult<Command> {
     let mut cmd = runtime::bundled_command("docker")?;
-    cmd.env_remove("DOCKER_CONFIG");
+    cmd.env("DOCKER_CONFIG", user_docker_config());
     Ok(cmd)
 }
 
@@ -221,9 +236,8 @@ fn run_ok(mut cmd: Command) -> AppResult<String> {
     }
 }
 
-/// Add (or repoint) a Docker context for a bundled profile. It is *not* made
-/// the current context: `docker --context colima-desktop ps`, or pick it in
-/// VS Code / `docker context use colima-desktop`.
+/// Add (or repoint) a Docker context for a bundled profile. Doesn't switch
+/// to it; that's `DockerScope::Everywhere`.
 pub fn add_docker_context(profile: &str) -> AppResult<Settings> {
     let name = context_name(profile);
     let host = format!("host=unix://{}", runtime::colima_home_bundled().join(profile).join("docker.sock").display());
@@ -243,6 +257,10 @@ pub fn add_docker_context(profile: &str) -> AppResult<Settings> {
 }
 
 pub fn remove_docker_context(name: &str) -> AppResult<Settings> {
+    // Never leave the user's current context pointing at a context that's gone.
+    if name == context_name("default") {
+        restore_current_context()?;
+    }
     let mut cmd = user_docker()?;
     cmd.args(["context", "rm", "--force", name]);
     // Already gone is fine.
@@ -250,7 +268,78 @@ pub fn remove_docker_context(name: &str) -> AppResult<Settings> {
     settings::update(|s| s.docker_contexts.retain(|c| c != name))
 }
 
-// --- Opt-in 2: `docker` in the Terminal ------------------------------------------
+/// `currentContext` in the user's docker config, if any.
+pub fn current_docker_context() -> Option<String> {
+    let text = std::fs::read_to_string(user_docker_config().join("config.json")).ok()?;
+    let config: serde_json::Value = serde_json::from_str(&text).ok()?;
+    config.get("currentContext")?.as_str().filter(|s| !s.is_empty()).map(String::from)
+}
+
+fn use_context(name: &str) -> AppResult<()> {
+    let mut cmd = user_docker()?;
+    cmd.args(["context", "use", name]);
+    run_ok(cmd).map(|_| ())
+}
+
+/// Make `colima-desktop` the current context, remembering the previous one.
+fn make_current_context() -> AppResult<()> {
+    let ours = context_name("default");
+    let current = current_docker_context();
+    if current.as_deref() != Some(ours.as_str()) {
+        settings::update(|s| s.previous_context = current)?;
+    }
+    use_context(&ours)
+}
+
+/// Undo `make_current_context`, but only if the current context is still
+/// ours: if the user has switched since, their choice wins.
+fn restore_current_context() -> AppResult<()> {
+    let saved = settings::get().previous_context;
+    let current = current_docker_context();
+    if let Some(name) = context_to_restore(current.as_deref(), &context_name("default"), saved.as_deref()) {
+        // The previous context may have been deleted meanwhile.
+        if use_context(&name).is_err() {
+            use_context("default")?;
+        }
+    }
+    settings::update(|s| s.previous_context = None).map(|_| ())
+}
+
+/// Which context to switch back to: the saved one ("default" if there was
+/// none), only while ours is still current.
+fn context_to_restore(current: Option<&str>, ours: &str, previous: Option<&str>) -> Option<String> {
+    (current == Some(ours)).then(|| previous.unwrap_or("default").to_string())
+}
+
+/// Choose when `docker` uses this engine, cleanly undoing the previous choice.
+/// Every scope needs the `colima-desktop` context, so it's (re)added here.
+pub fn set_docker_scope(scope: DockerScope) -> AppResult<Settings> {
+    let old = settings::get().docker_scope;
+    add_docker_context("default")?;
+    if old == Some(DockerScope::Everywhere) && scope != DockerScope::Everywhere {
+        restore_current_context()?;
+    }
+    if scope == DockerScope::Everywhere && old != Some(DockerScope::Everywhere) {
+        make_current_context()?;
+    }
+    settings::update(|s| s.docker_scope = Some(scope))?;
+    sync_zprofile()
+}
+
+/// Remember the shared folders, for Settings and for the zsh hook, which
+/// reads `~/.colima-desktop/shared-folders` (one path per line) so that
+/// changing them never needs a `~/.zprofile` edit.
+pub fn save_shared_folders(folders: &[String]) -> AppResult<Settings> {
+    write_shared_folders_file(folders)?;
+    settings::update(|s| s.shared_folders = folders.to_vec())
+}
+
+pub fn write_shared_folders_file(folders: &[String]) -> AppResult<()> {
+    let text: String = folders.iter().map(|f| format!("{f}\n")).collect();
+    std::fs::write(settings::data_dir().join("shared-folders"), text).map_err(io_error)
+}
+
+// --- The marked block in ~/.zprofile ------------------------------------------------
 
 const BLOCK_START: &str = "# >>> Colima Desktop >>>";
 const BLOCK_END: &str = "# <<< Colima Desktop <<<";
@@ -267,7 +356,9 @@ fn shim_dir() -> PathBuf {
 /// DOCKER_HOST, DOCKER_CONTEXT or chosen context), it uses ours.
 /// Rewritten at every launch so it follows the app if it's moved.
 pub fn write_docker_shim() -> AppResult<()> {
-    let Some(docker) = runtime::bundled_binary("docker") else { return Ok(()) };
+    let (Some(docker), Some(plugins)) = (runtime::bundled_binary("docker"), runtime::bundled_plugins_dir()) else {
+        return Ok(());
+    };
     let socket = runtime::colima_home_bundled().join("default").join("docker.sock");
     let script = format!(
         r#"#!/bin/sh
@@ -277,10 +368,19 @@ if [ -z "$DOCKER_HOST" ] && [ -z "$DOCKER_CONTEXT" ] && \
    ! grep -qs '"currentContext"' "${{DOCKER_CONFIG:-$HOME/.docker}}/config.json"; then
   export DOCKER_HOST="unix://{socket}"
 fi
+# docker finds plugins through ~/.docker, which we don't edit, so run the
+# bundled Compose and Buildx directly. (Options before the command, such as
+# `docker --context x compose`, aren't supported here: use DOCKER_CONTEXT=x.)
+case "$1" in
+  compose) shift; exec "{plugins}/docker-compose" "$@" ;;
+  buildx) shift; exec "{plugins}/docker-buildx" "$@" ;;
+  build) shift; exec "{plugins}/docker-buildx" build "$@" ;;
+esac
 exec "{docker}" "$@"
 "#,
         socket = socket.display(),
-        docker = docker.display()
+        docker = docker.display(),
+        plugins = plugins.display(),
     );
     std::fs::create_dir_all(shim_dir()).map_err(io_error)?;
     let path = shim_dir().join("docker");
@@ -291,57 +391,113 @@ exec "{docker}" "$@"
 
 pub fn add_to_shell_path() -> AppResult<Settings> {
     write_docker_shim()?;
-    let file = zprofile();
-    let existed = file.exists();
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-    if !text.contains(BLOCK_START) {
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
-        }
-        text.push_str(&format!(
-            "{BLOCK_START}\n# Added by Colima Desktop: makes `docker` available (after any docker you already have).\n\
-             export PATH=\"$PATH:$HOME/.colima-desktop/bin\"\n{BLOCK_END}\n"
-        ));
-        std::fs::write(&file, text).map_err(io_error)?;
-    }
-    settings::update(|s| {
-        s.shell_path = true;
-        if !existed {
-            s.created_zprofile = true;
-        }
-    })
+    settings::update(|s| s.shell_path = true)?;
+    sync_zprofile()
 }
 
 pub fn remove_from_shell_path() -> AppResult<Settings> {
-    let file = zprofile();
-    if let Ok(text) = std::fs::read_to_string(&file) {
-        let cleaned = strip_block(&text);
-        if cleaned.trim().is_empty() && settings::get().created_zprofile {
-            std::fs::remove_file(&file).map_err(io_error)?;
-        } else if cleaned != text {
-            std::fs::write(&file, cleaned).map_err(io_error)?;
-        }
-    }
+    settings::update(|s| s.shell_path = false)?;
+    let settings = sync_zprofile()?;
     let _ = std::fs::remove_dir_all(shim_dir());
+    Ok(settings)
+}
+
+/// zsh code for `DockerScope::ProjectFolders`: on every `cd` (and once at
+/// start), inside a shared folder set DOCKER_CONTEXT=colima-desktop, unless
+/// the user set DOCKER_HOST or their own DOCKER_CONTEXT; on leaving, unset
+/// only what we set.
+const PROJECT_FOLDERS_HOOK: &str = r#"# In the folders shared with Colima Desktop, docker uses Colima Desktop.
+_colima_desktop_chpwd() {
+  local f inside=
+  # DOCKER_CONTEXT changed by the user since we set it: theirs now.
+  [[ -n $_COLIMA_DESKTOP_SET && $DOCKER_CONTEXT != colima-desktop ]] && unset _COLIMA_DESKTOP_SET
+  if [[ -r $HOME/.colima-desktop/shared-folders ]]; then
+    while IFS= read -r f; do
+      [[ -n $f && ( $PWD == "$f" || $PWD == "$f"/* ) ]] && { inside=1; break; }
+    done < $HOME/.colima-desktop/shared-folders
+  fi
+  if [[ -n $inside && -z $DOCKER_HOST && ( -z $DOCKER_CONTEXT || -n $_COLIMA_DESKTOP_SET ) ]]; then
+    export DOCKER_CONTEXT=colima-desktop
+    typeset -g _COLIMA_DESKTOP_SET=1
+  elif [[ -z $inside && -n $_COLIMA_DESKTOP_SET ]]; then
+    unset DOCKER_CONTEXT _COLIMA_DESKTOP_SET
+  fi
+}
+autoload -Uz add-zsh-hook && add-zsh-hook chpwd _colima_desktop_chpwd
+_colima_desktop_chpwd
+"#;
+
+/// Our block's text for the current settings, or `None` if nothing needs it.
+fn zprofile_block(shell_path: bool, hook: bool) -> Option<String> {
+    if !shell_path && !hook {
+        return None;
+    }
+    let mut block = format!("{BLOCK_START}\n# Added by Colima Desktop. Remove it with Settings → Remove everything.\n");
+    if shell_path {
+        block.push_str("# Makes `docker` available (after any docker you already have).\n");
+        block.push_str("export PATH=\"$PATH:$HOME/.colima-desktop/bin\"\n");
+    }
+    if hook {
+        block.push_str(PROJECT_FOLDERS_HOOK);
+    }
+    block.push_str(BLOCK_END);
+    block.push('\n');
+    Some(block)
+}
+
+/// Bring `~/.zprofile` in line with the settings: one marked block with the
+/// PATH line and/or the project-folders hook, or no block at all.
+fn sync_zprofile() -> AppResult<Settings> {
+    let s = settings::get();
+    let block = zprofile_block(s.shell_path, s.docker_scope == Some(DockerScope::ProjectFolders));
+    let file = zprofile();
+    let existed = file.exists();
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let new_text = replace_block(&text, block.as_deref());
+    if block.is_none() && new_text.trim().is_empty() && s.created_zprofile {
+        if existed {
+            std::fs::remove_file(&file).map_err(io_error)?;
+        }
+        return settings::update(|s| s.created_zprofile = false);
+    }
+    if new_text != text {
+        std::fs::write(&file, new_text).map_err(io_error)?;
+    }
     settings::update(|s| {
-        s.shell_path = false;
-        s.created_zprofile = false;
+        if block.is_some() && !existed {
+            s.created_zprofile = true;
+        }
+        if block.is_none() {
+            s.created_zprofile = false;
+        }
     })
 }
 
-/// Remove our marked block (and only it) from a shell file's text.
-fn strip_block(text: &str) -> String {
+/// Replace our marked block in a shell file's text (where it is), append it
+/// if missing, or remove it (`None`). Everything else is kept as it was.
+fn replace_block(text: &str, block: Option<&str>) -> String {
     let mut out = String::new();
     let mut inside = false;
+    let mut found = false;
     for line in text.split_inclusive('\n') {
         let t = line.trim_end();
-        if t == BLOCK_START {
+        if t == BLOCK_START && !inside {
             inside = true;
-        } else if t == BLOCK_END && inside {
-            inside = false;
-        } else if !inside {
+            found = true;
+            out.push_str(block.unwrap_or_default());
+        } else if inside {
+            if t == BLOCK_END {
+                inside = false;
+            }
+        } else {
             out.push_str(line);
         }
+    }
+    if let (false, Some(block)) = (found, block) {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(block);
     }
     out
 }
@@ -407,14 +563,21 @@ pub fn remove_everything(on_event: impl Fn(ColimaEvent) + Send + Sync + Clone + 
             report.deleted_vms.push(instance.name);
         }
     }
+    // (Removing our context first switches the current one back, if we
+    // made it ours.)
     for name in &current.docker_contexts {
         say(&format!("Removing Docker context \"{name}\"…"));
         remove_docker_context(name)?;
         report.removed_contexts.push(name.clone());
     }
-    if current.shell_path {
-        say("Removing the docker command from ~/.zprofile…");
-        remove_from_shell_path()?;
+    if current.shell_path || current.docker_scope == Some(DockerScope::ProjectFolders) {
+        say("Removing the Colima Desktop lines from ~/.zprofile…");
+        settings::update(|s| {
+            s.shell_path = false;
+            s.docker_scope = None;
+        })?;
+        sync_zprofile()?;
+        let _ = std::fs::remove_dir_all(shim_dir());
         report.removed_shell_path = true;
     }
     // We start VMs with --ssh-config=false, but take out colima's Include
@@ -491,10 +654,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strips_only_our_block() {
+    fn replaces_only_our_block() {
         let text = format!("export A=1\n{BLOCK_START}\nexport PATH=x\n{BLOCK_END}\nexport B=2\n");
-        assert_eq!(strip_block(&text), "export A=1\nexport B=2\n");
-        assert_eq!(strip_block("nothing here\n"), "nothing here\n");
+        // Removed.
+        assert_eq!(replace_block(&text, None), "export A=1\nexport B=2\n");
+        assert_eq!(replace_block("nothing here\n", None), "nothing here\n");
+        // Replaced where it was.
+        let new = format!("{BLOCK_START}\nnew\n{BLOCK_END}\n");
+        assert_eq!(replace_block(&text, Some(&new)), format!("export A=1\n{new}export B=2\n"));
+        // Appended when missing, after a missing final newline.
+        assert_eq!(replace_block("export A=1", Some(&new)), format!("export A=1\n{new}"));
+        assert_eq!(replace_block("", Some(&new)), new);
+    }
+
+    #[test]
+    fn block_has_only_what_is_on() {
+        assert_eq!(zprofile_block(false, false), None);
+        let path = zprofile_block(true, false).unwrap();
+        assert!(path.contains("export PATH=") && !path.contains("chpwd"));
+        let hook = zprofile_block(false, true).unwrap();
+        assert!(hook.contains("add-zsh-hook chpwd") && !hook.contains("export PATH="));
+        assert!(hook.starts_with(BLOCK_START) && hook.ends_with(&format!("{BLOCK_END}\n")));
+    }
+
+    #[test]
+    fn restores_previous_context_only_while_ours() {
+        let ours = "colima-desktop";
+        // Ours is current: back to what was there before, or "default".
+        assert_eq!(context_to_restore(Some(ours), ours, Some("colima")), Some("colima".into()));
+        assert_eq!(context_to_restore(Some(ours), ours, None), Some("default".into()));
+        // The user switched since: leave their choice alone.
+        assert_eq!(context_to_restore(Some("work"), ours, Some("colima")), None);
+        assert_eq!(context_to_restore(None, ours, Some("colima")), None);
     }
 
     #[test]

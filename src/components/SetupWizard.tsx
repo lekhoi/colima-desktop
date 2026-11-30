@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { BundledOptions, Detection, detectSetup, setupBundled, toAppError, chooseSystemColima } from "../api";
+import { BundledOptions, Detection, detectSetup, setupBundled, toAppError, chooseSystemColima, quitApp } from "../api";
+import { DockerScopePicker, tildePath } from "./DockerScopePicker";
 import { Modal } from "./Modal";
 
 type Step = "choose" | "configure" | "running" | "done" | "failed";
@@ -11,7 +12,7 @@ function defaults(): BundledOptions {
     cpus: Math.min(4, Math.max(2, Math.floor(cores / 2))),
     memory: 4,
     disk: 60,
-    add_docker_context: true,
+    docker_scope: "project_folders",
     add_to_shell_path: false,
     mounts: [],
   };
@@ -43,7 +44,8 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       // With none on this Mac, offer to create ~/Projects (ticked by default;
       // setup_bundled creates it).
       const mounts = d.folder_suggestions.length > 0 ? d.folder_suggestions : [`${d.home}/Projects`];
-      setOptions((o) => ({ ...o, mounts }));
+      // Without a docker command of their own, they need ours for any of this.
+      setOptions((o) => ({ ...o, mounts, add_to_shell_path: !d.docker_command }));
       // Pre-select: an existing Colima with VMs is probably what they use today.
       const canBundle = d.bundled.length > 0;
       setChoice(d.system_colima && (d.system_colima_has_data || !canBundle) ? "system" : canBundle ? "bundled" : undefined);
@@ -88,7 +90,12 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     return (
       <Modal
         title="Colima Desktop can't run Docker on this Mac yet"
-        actions={<button className="button" onClick={() => setDismissed(true)}>Continue anyway</button>}
+        actions={
+          <>
+            <button className="button" onClick={quitApp}>Quit</button>
+            <button className="button" onClick={() => setDismissed(true)}>Continue anyway</button>
+          </>
+        }
       >
         <p>This copy of Colima Desktop doesn't include Colima. Install it with Homebrew, then restart the app:</p>
         <pre className="code">brew install colima docker{"\n"}colima start</pre>
@@ -103,13 +110,16 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         title="Welcome to Colima Desktop"
         wide
         actions={
-          <button
-            className="button primary"
-            disabled={!choice}
-            onClick={() => (choice === "system" ? finishSystem() : setStep("configure"))}
-          >
-            {choice === "system" ? "Use my Colima" : "Next"}
-          </button>
+          <>
+            <button className="button" onClick={quitApp}>Quit</button>
+            <button
+              className="button primary"
+              disabled={!choice}
+              onClick={() => (choice === "system" ? finishSystem() : setStep("configure"))}
+            >
+              {choice === "system" ? "Use my Colima" : "Next"}
+            </button>
+          </>
         }
       >
         <p>Colima Desktop runs Docker in a small Linux virtual machine using Colima. Which Colima should it use?</p>
@@ -174,7 +184,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
     // No usual project folder exists: offer to create ~/Projects instead.
     const projectsDir = `${home}/Projects`;
     const offerCreate = info.folder_suggestions.length === 0;
-    const pretty = (f: string) => (f === home ? "~" : f.startsWith(home + "/") ? "~" + f.slice(home.length) : f);
+    const pretty = (f: string) => tildePath(f, home);
     const setMounts = (mounts: string[]) => setOptions({ ...options, mounts });
     const toggleFolder = (f: string, on: boolean) =>
       setMounts(on ? [...options.mounts.filter((m) => m !== f), f] : options.mounts.filter((m) => m !== f));
@@ -261,21 +271,15 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
           <div className="muted small">No folders shared. Containers can still use volumes.</div>
         )}
         <div className="section-label"><strong>Docker command</strong></div>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={options.add_docker_context || options.add_to_shell_path}
-            disabled={options.add_to_shell_path}
-            onChange={(e) => setOptions({ ...options, add_docker_context: e.target.checked })}
-          />
-          <span>
-            Add a <span className="mono">colima-desktop</span> Docker context
-            <div className="muted small">
-              Lets the docker command, VS Code and other tools reach this engine. It's added to{" "}
-              <span className="mono">~/.docker</span> but not switched on, so your current setup keeps working.
-            </div>
-          </span>
-        </label>
+        <div className="muted small">
+          When should docker use Colima Desktop? A <span className="mono">colima-desktop</span> Docker context is
+          added to <span className="mono">~/.docker</span> either way, so VS Code and other tools can reach it.
+        </div>
+        <DockerScopePicker
+          value={options.docker_scope}
+          onChange={(docker_scope) => setOptions({ ...options, docker_scope })}
+          folders={(wholeHome ? [home] : options.mounts).map(pretty)}
+        />
         <label className="checkbox">
           <input
             type="checkbox"
@@ -285,8 +289,11 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
           <span>
             Add the <span className="mono">docker</span> command to Terminal
             <div className="muted small">
-              Adds three marked lines to <span className="mono">~/.zprofile</span>. If you already have a docker
-              command, yours keeps priority.
+              {info.docker_command ? (
+                <>You already have one (<span className="mono">{info.docker_command}</span>), and it keeps priority.</>
+              ) : (
+                <>You don't have one yet. Adds a marked line to <span className="mono">~/.zprofile</span>.</>
+              )}
             </div>
           </span>
         </label>
@@ -312,16 +319,54 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         )
       }
     >
-      {step === "done" && (
-        <p>
-          Docker is ready.
-          {(options.add_docker_context || options.add_to_shell_path) && (
-            <> In a terminal, try <span className="mono">docker --context colima-desktop ps</span>.</>
-          )}
-        </p>
-      )}
+      {step === "done" && <DoneText info={info} options={options} />}
       {error && <p className="error-text">{error}</p>}
       <pre className="log-box short" ref={box}>{lines.join("\n") || "Starting…"}</pre>
     </Modal>
+  );
+}
+
+/** How to use Docker now, based on the choices made in the wizard. */
+function DoneText({ info, options }: { info: Detection; options: BundledOptions }) {
+  const shared = options.mounts.map((f) => tildePath(f, info.home)).join(", ");
+  const newWindow = options.add_to_shell_path || options.docker_scope === "project_folders";
+  return (
+    <>
+      <p>
+        Docker is ready.{" "}
+        {options.docker_scope === "everywhere" ? (
+          <>Run <span className="mono">docker</span> and <span className="mono">docker compose</span> as usual.</>
+        ) : options.docker_scope === "project_folders" ? (
+          <>
+            In {shared || "your shared folders"} (your shared folders), <span className="mono">docker</span> and{" "}
+            <span className="mono">docker compose</span> use Colima Desktop. Elsewhere, your usual Docker.
+          </>
+        ) : (
+          <>
+            Use <span className="mono">docker --context colima-desktop …</span>, or choose when docker uses Colima
+            Desktop in Settings.
+          </>
+        )}
+        {newWindow && " Open a new Terminal window first."}
+      </p>
+      {!info.docker_command && !options.add_to_shell_path && (
+        <p className="muted">
+          There's no docker command on this Mac yet: turn on "Add the docker command to Terminal" in Settings.
+        </p>
+      )}
+      <p className="muted">
+        {shared ? (
+          <>
+            Keep projects in a shared folder ({shared}) so bind mounts like <span className="mono">./src:/app</span>{" "}
+            work.
+          </>
+        ) : (
+          <>
+            No folders are shared, so bind mounts like <span className="mono">./src:/app</span> won't see your files.
+            Use volumes instead.
+          </>
+        )}
+      </p>
+    </>
   );
 }

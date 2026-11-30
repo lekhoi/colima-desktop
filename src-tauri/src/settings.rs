@@ -22,6 +22,20 @@ pub enum Mode {
     System,
 }
 
+/// When a plain `docker` command (in Terminal) uses Colima Desktop's engine.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockerScope {
+    /// Only when asked: `docker --context colima-desktop …`.
+    OnRequest,
+    /// Inside the shared folders (a zsh hook in the `~/.zprofile` block sets
+    /// DOCKER_CONTEXT there); elsewhere the user's usual Docker.
+    ProjectFolders,
+    /// Always: `colima-desktop` is made the current Docker context. The
+    /// previous one is saved in `previous_context` and restored later.
+    Everywhere,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Settings {
     /// `None` until the first-run setup has been completed.
@@ -42,6 +56,17 @@ pub struct Settings {
     /// our block can remove the file too.
     #[serde(default)]
     pub created_zprofile: bool,
+    /// Bundled mode: when `docker` uses this engine. `None` before setup.
+    #[serde(default)]
+    pub docker_scope: Option<DockerScope>,
+    /// The user's current Docker context before we switched it
+    /// (`DockerScope::Everywhere`); `None` if they had none.
+    #[serde(default)]
+    pub previous_context: Option<String>,
+    /// Folders shared with the VM (absolute paths). Also written to
+    /// `~/.colima-desktop/shared-folders` for the zsh hook.
+    #[serde(default)]
+    pub shared_folders: Vec<String>,
 }
 
 /// The one folder the app owns. Kept short and free of spaces on purpose:

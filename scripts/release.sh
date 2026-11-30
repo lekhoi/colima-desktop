@@ -27,14 +27,16 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 echo "Signing as: $IDENTITY"
 
-# The bundled Colima runtime (colima, limactl, docker) is copied into the app
+# The bundled Colima runtime (colima, limactl, docker and the Compose and
+# Buildx plugins) is copied into the app
 # as resources, which Tauri doesn't sign. Apple's notary service rejects any
 # unsigned program inside the app, so sign each one first with the hardened
 # runtime. limactl keeps its virtualization entitlement or VMs won't start.
 scripts/fetch-runtime.sh
 RUNTIME=src-tauri/runtime/bin
-for bin in colima docker; do
-  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$RUNTIME/$bin"
+for bin in "$RUNTIME/colima" "$RUNTIME/docker" \
+           src-tauri/runtime/cli-plugins/docker-compose src-tauri/runtime/cli-plugins/docker-buildx; do
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$bin"
 done
 codesign --force --options runtime --timestamp --sign "$IDENTITY" \
   --entitlements src-tauri/entitlements/limactl.plist "$RUNTIME/limactl"

@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Detection,
+  DockerScope,
   detectSetup,
   quitApp,
   RemovalReport,
   removeEverything,
+  setDockerScope,
   setOption,
   SettingOption,
   toAppError,
 } from "../api";
 import { useFeedback } from "../components/Feedback";
+import { DockerScopePicker, tildePath } from "../components/DockerScopePicker";
 import { Modal } from "../components/Modal";
 import { Page } from "../components/Page";
 
@@ -45,6 +48,19 @@ export function SettingsView() {
     }
   };
 
+  const [savingScope, setSavingScope] = useState(false);
+  const changeScope = async (scope: DockerScope) => {
+    setSavingScope(true);
+    try {
+      const settings = await setDockerScope(scope);
+      setInfo((i) => i && { ...i, settings });
+    } catch (e) {
+      toast(toAppError(e).message, "error");
+    } finally {
+      setSavingScope(false);
+    }
+  };
+
   const runRemoval = async () => {
     setRemoving({ lines: [] });
     try {
@@ -76,7 +92,12 @@ export function SettingsView() {
             {info.settings.docker_contexts.map((c) => (
               <li key={c}>Remove the <span className="mono">{c}</span> Docker context</li>
             ))}
-            {info.settings.shell_path && <li>Remove the docker lines from <span className="mono">~/.zprofile</span></li>}
+            {info.settings.docker_scope === "everywhere" && (
+              <li>Switch Docker back to the context you used before</li>
+            )}
+            {(info.settings.shell_path || info.settings.docker_scope === "project_folders") && (
+              <li>Remove the Colima Desktop lines from <span className="mono">~/.zprofile</span></li>
+            )}
             <li>Delete <span className="mono">{home(info.data_dir)}</span> and the app's caches</li>
           </ul>
           {info.mode === "system" && (
@@ -116,17 +137,28 @@ export function SettingsView() {
             )}
             {bundled && (
               <>
-                {option(
-                  "docker_context",
-                  info.settings.docker_contexts.includes("colima-desktop"),
-                  "Add a colima-desktop Docker context",
-                  "So the docker command, VS Code and other tools can reach this engine. Added to ~/.docker, not switched on.",
-                )}
+                <p className="muted small">
+                  Shared with containers:{" "}
+                  {info.settings.shared_folders.length > 0 ? (
+                    <span className="mono">{info.settings.shared_folders.map((f) => tildePath(f, info.home)).join(", ")}</span>
+                  ) : (
+                    "no folders"
+                  )}
+                </p>
+                <div className="section-label"><strong>When should docker use Colima Desktop?</strong></div>
+                <DockerScopePicker
+                  value={info.settings.docker_scope ?? "on_request"}
+                  onChange={changeScope}
+                  disabled={savingScope}
+                  folders={info.settings.shared_folders.map((f) => tildePath(f, info.home))}
+                />
                 {option(
                   "shell_path",
                   info.settings.shell_path,
                   "Add the docker command to Terminal",
-                  "Three marked lines in ~/.zprofile. An existing docker command keeps priority. Opens in new Terminal windows.",
+                  info.docker_command
+                    ? `A marked line in ~/.zprofile. Your own docker (${info.docker_command}) keeps priority.`
+                    : "A marked line in ~/.zprofile, for Macs without a docker command. Works in new Terminal windows.",
                 )}
                 {option(
                   "keep_running_on_quit",
