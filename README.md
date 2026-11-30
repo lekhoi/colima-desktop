@@ -117,6 +117,13 @@ certificate in your keychain and a saved `notarytool` profile):
 scripts/release.sh
 ```
 
+Release routine: update [CHANGELOG.md](CHANGELOG.md), bump the version in `package.json`,
+`src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (for a release candidate like
+`0.2.0-rc.1`, `tauri.conf.json` keeps the plain `0.2.0`, because macOS app versions are
+numbers only), run `scripts/release.sh`, then create the GitHub release (tag `v<version>`;
+tick "Set as a pre-release" for `-rc` versions) and paste that version's changelog section
+as the notes.
+
 ## How it works
 
 The app gets its data two ways:
