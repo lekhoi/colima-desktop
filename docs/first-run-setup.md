@@ -41,6 +41,30 @@ The built-in programs run with a PATH that contains only the app's own folder an
 system folders. That way a Homebrew `limactl` or `docker` can never get mixed in, and a
 Homebrew Colima in `~/.colima` is never touched. Both can be installed side by side.
 
+### Shared folders
+
+Colima normally shares the whole home folder with the VM. Then macOS asks for
+permission whenever something reaches Desktop, Documents or Downloads through it, which
+is confusing and easy to trigger. So the built-in Colima shares **only the folders the
+user picks** in the setup wizard (writable, for `docker run -v` and Compose bind
+mounts). The wizard suggests the usual project folders that exist, such as `~/Projects`,
+`~/Developer` or `~/code`, none of which macOS protects. Users can add others, or
+choose the whole home folder knowing it brings the prompts. With nothing picked it
+starts with `--mount none`; containers can still use volumes.
+
+If none of the usual project folders exists, the wizard instead offers (ticked by
+default) to create `~/Projects` and share it. Setup creates any missing shared folder
+inside the home folder before starting Colima, and refuses a missing folder anywhere
+else. "Remove everything" never deletes shared folders, including a `~/Projects` the app
+created, because they hold the user's own files.
+
+### Not touching `~/.ssh/config`
+
+By default Colima adds `Include <COLIMA_HOME>/ssh_config` to the top of `~/.ssh/config`
+and never removes it, even on `colima delete`. The built-in Colima starts with
+`--ssh-config=false` (saved in the profile's `colima.yaml`), and "Remove everything"
+also removes that one line if it got there anyway.
+
 ### Why `~/.colima-desktop` and not `~/Library/Application Support`
 
 Colima and Lima put Unix sockets inside their data folder, and macOS limits a socket's
@@ -80,7 +104,7 @@ A user's own Colima and `~/.colima` are never touched, even when they used it th
 | Program | Licence | Why |
 |---|---|---|
 | colima | MIT | Manages the VM and Docker inside it |
-| limactl + Lima's Linux guest agent | Apache-2.0 | Runs the VM, using Apple's Virtualization framework (`vz`), so QEMU isn't needed |
+| limactl + Lima's `lima` script, Linux guest agent and templates | Apache-2.0 | Runs the VM, using Apple's Virtualization framework (`vz`), so QEMU isn't needed |
 | docker CLI (client only, no engine) | Apache-2.0 | Colima needs it to talk to Docker; also used for the opt-ins |
 
 Apple Silicon only (Intel Macs see a message and can still use a Homebrew Colima).

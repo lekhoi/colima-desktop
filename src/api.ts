@@ -136,6 +136,8 @@ export interface Detection {
   other_engines: { name: string; path: string }[];
   settings: Settings;
   data_dir: string;
+  home: string; // e.g. "/Users/khoi"
+  folder_suggestions: string[]; // usual project folders that exist, e.g. ["/Users/khoi/Projects"]
 }
 
 export interface BundledOptions {
@@ -144,6 +146,8 @@ export interface BundledOptions {
   disk: number; // GiB
   add_docker_context: boolean;
   add_to_shell_path: boolean;
+  /** Folders containers can use (docker run -v, Compose bind mounts), shared writable. Empty shares nothing. */
+  mounts: string[];
 }
 
 export type SettingOption = "docker_context" | "shell_path" | "keep_running_on_quit";

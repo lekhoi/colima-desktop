@@ -55,7 +55,19 @@ pub struct Detection {
     pub settings: Settings,
     /// Where the app keeps everything in bundled mode.
     pub data_dir: String,
+    /// The user's home folder, e.g. "/Users/khoi".
+    pub home: String,
+    /// Usual project folders that exist on this Mac (absolute paths), offered
+    /// as the folders to share with the VM.
+    pub folder_suggestions: Vec<String>,
 }
+
+/// Usual places people keep code. None are macOS-protected folders (unlike
+/// Desktop, Documents or Downloads), so sharing them causes no permission prompts.
+const FOLDER_SUGGESTIONS: &[&str] = &[
+    "Projects", "Developer", "Development", "dev", "code", "Code", "src",
+    "workspace", "Workspace", "git", "repos", "GitHub",
+];
 
 pub fn detect() -> Detection {
     let home = settings::home_dir();
@@ -85,6 +97,13 @@ pub fn detect() -> Detection {
         other_engines,
         settings: settings::get(),
         data_dir: settings::data_dir().display().to_string(),
+        folder_suggestions: FOLDER_SUGGESTIONS
+            .iter()
+            .map(|name| home.join(name))
+            .filter(|p| p.is_dir())
+            .map(|p| p.display().to_string())
+            .collect(),
+        home: home.display().to_string(),
     }
 }
 
@@ -121,6 +140,9 @@ pub struct BundledOptions {
     pub disk: u32,
     pub add_docker_context: bool,
     pub add_to_shell_path: bool,
+    /// Folders containers can use (`docker run -v`, Compose bind mounts),
+    /// shared writable. Empty shares nothing.
+    pub mounts: Vec<String>,
 }
 
 /// Create and start the app's own Colima VM (profile "default"), streaming
@@ -134,31 +156,65 @@ pub fn setup_bundled(
         return Err(AppError::new(ErrorKind::Other, "The built-in Colima needs a Mac with Apple Silicon."));
     }
     runtime::ensure_dirs()?;
+    prepare_mounts(&options.mounts, &settings::home_dir())?;
     settings::update(|s| s.mode = Some(Mode::Bundled))?;
 
-    let (cpus, memory, disk) =
-        (options.cpus.to_string(), options.memory.to_string(), options.disk.to_string());
-    colima::run_streaming_args(
-        &[
-            "start", "-p", "default",
-            // Apple's own Virtualization framework (macOS 13+): no QEMU needed.
-            "--vm-type", "vz", "--mount-type", "virtiofs",
-            "--cpus", &cpus, "--memory", &memory, "--disk", &disk,
-            // Don't switch the current Docker context.
-            "--activate=false",
-            // Don't add `Include ~/.colima-desktop/colima/ssh_config` to the
-            // user's ~/.ssh/config (colima does by default, and never takes
-            // it out again, even on delete). Saved in the profile's colima.yaml.
-            "--ssh-config=false",
-        ],
-        on_event,
-    )?;
+    let mut args: Vec<String> = [
+        "start", "-p", "default",
+        // Apple's own Virtualization framework (macOS 13+): no QEMU needed.
+        "--vm-type", "vz", "--mount-type", "virtiofs",
+        // Don't switch the current Docker context.
+        "--activate=false",
+        // Don't add `Include ~/.colima-desktop/colima/ssh_config` to the
+        // user's ~/.ssh/config (colima does by default, and never takes
+        // it out again, even on delete). Saved in the profile's colima.yaml.
+        "--ssh-config=false",
+    ]
+    .map(String::from)
+    .into();
+    args.extend(["--cpus".into(), options.cpus.to_string()]);
+    args.extend(["--memory".into(), options.memory.to_string()]);
+    args.extend(["--disk".into(), options.disk.to_string()]);
+    // Colima shares the whole home folder by default, and macOS then asks
+    // for permission whenever something reaches Desktop, Documents or
+    // Downloads through it. Share only the folders the user picked.
+    if options.mounts.is_empty() {
+        args.extend(["--mount".into(), "none".into()]);
+    }
+    for folder in &options.mounts {
+        args.extend(["--mount".into(), format!("{folder}:w")]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    colima::run_streaming_args(&args, on_event)?;
 
     if options.add_docker_context || options.add_to_shell_path {
         add_docker_context("default")?;
     }
     if options.add_to_shell_path {
         add_to_shell_path()?;
+    }
+    Ok(())
+}
+
+/// Check the folders to share before starting: they must be absolute paths.
+/// A missing one inside the home folder is created (the wizard offers to
+/// create `~/Projects` when the user has no usual project folder); a missing
+/// one anywhere else is an error. Remove everything never deletes these,
+/// because they hold the user's own files.
+fn prepare_mounts(mounts: &[String], home: &Path) -> AppResult<()> {
+    for folder in mounts {
+        let path = Path::new(folder);
+        if !path.is_absolute() {
+            return Err(AppError::new(ErrorKind::Other, format!("Can't share \"{folder}\": use a full path.")));
+        }
+        if path.is_dir() {
+            continue;
+        }
+        if path.starts_with(home) && path != home {
+            std::fs::create_dir_all(path).map_err(io_error)?;
+        } else {
+            return Err(AppError::new(ErrorKind::Other, format!("Can't share {folder}: there's no such folder.")));
+        }
     }
     Ok(())
 }
@@ -471,6 +527,26 @@ mod tests {
             "Include /h/.colima/ssh_config\n\nHost x\n"
         );
         assert_eq!(strip_ssh_include("Host x\n", "/h/.colima-desktop/colima/ssh_config"), "Host x\n");
+    }
+
+    #[test]
+    fn prepare_mounts_creates_only_inside_home() {
+        let tmp = std::env::temp_dir().join(format!("cd-mounts-test-{}", std::process::id()));
+        let home = tmp.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let projects = home.join("Projects").display().to_string();
+        // Missing folder inside home: created.
+        prepare_mounts(&[projects.clone()], &home).unwrap();
+        assert!(home.join("Projects").is_dir());
+        // Existing folder: fine, untouched.
+        prepare_mounts(&[projects], &home).unwrap();
+        // Missing folder outside home: error, not created.
+        let outside = tmp.join("elsewhere").display().to_string();
+        assert!(prepare_mounts(&[outside], &home).is_err());
+        assert!(!tmp.join("elsewhere").exists());
+        // Relative paths: error.
+        assert!(prepare_mounts(&["Projects".into()], &home).is_err());
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]

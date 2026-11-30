@@ -375,3 +375,6 @@ select { font: inherit; }
 .cards.single { grid-template-columns: minmax(0, 640px); }
 .danger-zone { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
 .danger-zone p { margin-top: 0; }
+
+.section-label { margin: 16px 0 2px; }
+.add-folder { margin-top: 8px; }

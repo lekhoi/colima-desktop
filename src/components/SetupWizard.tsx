@@ -13,6 +13,7 @@ function defaults(): BundledOptions {
     disk: 60,
     add_docker_context: true,
     add_to_shell_path: false,
+    mounts: [],
   };
 }
 
@@ -31,11 +32,18 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
   const [lines, setLines] = useState<string[]>([]);
   const [error, setError] = useState<string>();
   const [dismissed, setDismissed] = useState(false);
+  const [extraFolders, setExtraFolders] = useState<string[]>([]);
+  const [newFolder, setNewFolder] = useState("");
   const box = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
     detectSetup().then((d) => {
       setInfo(d);
+      // Share the usual project folders by default, never the whole home folder.
+      // With none on this Mac, offer to create ~/Projects (ticked by default;
+      // setup_bundled creates it).
+      const mounts = d.folder_suggestions.length > 0 ? d.folder_suggestions : [`${d.home}/Projects`];
+      setOptions((o) => ({ ...o, mounts }));
       // Pre-select: an existing Colima with VMs is probably what they use today.
       const canBundle = d.bundled.length > 0 && d.apple_silicon;
       setChoice(d.system_colima && (d.system_colima_has_data || !canBundle) ? "system" : canBundle ? "bundled" : undefined);
@@ -167,6 +175,25 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       </label>
     );
     const cores = navigator.hardwareConcurrency || 8;
+    const home = info.home;
+    const wholeHome = options.mounts.includes(home);
+    const folders = [...info.folder_suggestions, ...extraFolders];
+    // No usual project folder exists: offer to create ~/Projects instead.
+    const projectsDir = `${home}/Projects`;
+    const offerCreate = info.folder_suggestions.length === 0;
+    const pretty = (f: string) => (f === home ? "~" : f.startsWith(home + "/") ? "~" + f.slice(home.length) : f);
+    const setMounts = (mounts: string[]) => setOptions({ ...options, mounts });
+    const toggleFolder = (f: string, on: boolean) =>
+      setMounts(on ? [...options.mounts.filter((m) => m !== f), f] : options.mounts.filter((m) => m !== f));
+    const addFolder = () => {
+      let f = newFolder.trim();
+      if (f === "~" || f.startsWith("~/")) f = home + f.slice(1);
+      f = f.replace(/\/+$/, "");
+      if (!f.startsWith("/")) return;
+      if (!folders.includes(f) && !(offerCreate && f === projectsDir)) setExtraFolders([...extraFolders, f]);
+      if (!options.mounts.includes(f)) setMounts([...options.mounts, f]);
+      setNewFolder("");
+    };
     return (
       <Modal
         title="Set up Colima"
@@ -184,6 +211,63 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
           <dt>Memory</dt><dd>{num("memory", 1, 64, "GB")}</dd>
           <dt>Disk</dt><dd>{num("disk", 10, 500, "GB, grows as needed")}</dd>
         </dl>
+        <div className="section-label"><strong>Folders containers can use</strong></div>
+        <div className="muted small">
+          For <span className="mono">docker run -v</span> and Compose bind mounts. Other folders on your Mac stay
+          invisible to containers.
+        </div>
+        {offerCreate && (
+          <label className="checkbox">
+            <input
+              type="checkbox"
+              checked={wholeHome || options.mounts.includes(projectsDir)}
+              disabled={wholeHome}
+              onChange={(e) => toggleFolder(projectsDir, e.target.checked)}
+            />
+            <span>
+              Create <span className="mono">~/Projects</span> for your projects and share it
+              <div className="muted small">
+                A folder for code you use with Docker. Remove everything leaves it alone, because it holds your files.
+              </div>
+            </span>
+          </label>
+        )}
+        {folders.map((f) => (
+          <label className="checkbox" key={f}>
+            <input
+              type="checkbox"
+              checked={wholeHome || options.mounts.includes(f)}
+              disabled={wholeHome}
+              onChange={(e) => toggleFolder(f, e.target.checked)}
+            />
+            <span className="mono">{pretty(f)}</span>
+          </label>
+        ))}
+        <label className="checkbox">
+          <input type="checkbox" checked={wholeHome} onChange={(e) => setMounts(e.target.checked ? [home] : [])} />
+          <span>
+            My whole home folder (<span className="mono">~</span>)
+            <div className="muted small">
+              macOS will then ask for permission when containers reach Desktop, Documents or Downloads.
+            </div>
+          </span>
+        </label>
+        {!wholeHome && (
+          <div className="inline-field add-folder">
+            <input
+              className="search"
+              placeholder="Add a folder, e.g. ~/work"
+              value={newFolder}
+              onChange={(e) => setNewFolder(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && addFolder()}
+            />
+            <button className="button small" onClick={addFolder}>Add</button>
+          </div>
+        )}
+        {options.mounts.length === 0 && (
+          <div className="muted small">No folders shared. Containers can still use volumes.</div>
+        )}
+        <div className="section-label"><strong>Docker command</strong></div>
         <label className="checkbox">
           <input
             type="checkbox"
