@@ -1,31 +1,35 @@
 # Colima Desktop
 
-**Docker on your Mac, free, open, and leaves no trace.**
+A small, native macOS app for [Colima](https://github.com/abiosoft/colima): a Docker
+Desktop-style dashboard (live stats, containers, logs, images, volumes, networks) for people
+who run Docker through Colima instead of Docker Desktop.
+
+## Mission
+
+**Docker on your Mac: free, open, and leaves no trace.**
 
 Colima Desktop takes care of running and managing containers so developers can spend their
 time innovating and solving real problems.
 
-A small, native macOS app for [Colima](https://github.com/abiosoft/colima): a Docker
-Desktop-style dashboard (live stats, containers, logs, images, volumes, networks) for people
-who run Docker through Colima instead of Docker Desktop.
+Principles:
+
+1. **Free and open, for good:** MIT-licensed and built only on permissively licensed parts,
+   so no team ever has to count seats.
+2. **One download:** install the app and it sets up Docker. No Homebrew, no terminal steps,
+   no admin password.
+3. **Leave no trace:** everything lives inside the app and one folder, and
+   "Remove everything" really means everything.
+4. **Respect what's already there:** your Docker setup, your files and your other tools stay
+   yours. Anything that reaches outside the app is opt-in and undoable.
+5. **Targeted:** focused on, and built for, Apple Silicon Macs only.
+6. **Nothing hidden:** it shows what it runs, explains what it changes, and asks before
+   anything destructive.
 
 <!-- Screenshot: add docs/screenshot.png and uncomment
 ![Colima Desktop](docs/screenshot.png)
 -->
 
 > Not affiliated with Colima or Docker, Inc. "Docker" is a trademark of Docker, Inc.
-
-## Principles
-
-1. **Free for everyone:** Colima, Lima and Docker's open-source tools, with no licence fees,
-   including for companies.
-2. **One download:** nothing else to install, no Homebrew, no admin password.
-3. **Your Mac stays yours:** nothing changes without asking, and only the folders you choose
-   are shared. Your Docker setup and your own Colima are left alone, and
-   **Remove everything** really removes everything.
-4. **A rule you can remember:** in your project folders, `docker` uses Colima Desktop;
-   everywhere else, your usual Docker.
-5. **Targeted:** focused on, and built for, Apple Silicon Macs only.
 
 ## Features
 
