@@ -128,8 +128,6 @@ export interface Settings {
 
 export interface Detection {
   mode: Mode | null; // null on first run
-  arch: string; // "aarch64" | "x86_64"
-  apple_silicon: boolean;
   bundled: [string, string][]; // e.g. [["colima", "0.10.3"], ["lima", "2.3.0"], ["docker", "29.10.1"]]
   system_colima: string | null;
   system_colima_has_data: boolean;

@@ -107,7 +107,8 @@ A user's own Colima and `~/.colima` are never touched, even when they used it th
 | limactl + Lima's `lima` script, Linux guest agent and templates | Apache-2.0 | Runs the VM, using Apple's Virtualization framework (`vz`), so QEMU isn't needed |
 | docker CLI (client only, no engine) | Apache-2.0 | Colima needs it to talk to Docker; also used for the opt-ins |
 
-Apple Silicon only (Intel Macs see a message and can still use a Homebrew Colima).
+Apple Silicon only, like the app itself (it is built for `aarch64-apple-darwin` only, so
+Intel Macs can't open it).
 It adds about 90 MB to the app. Licence texts are in `Contents/Resources/runtime/licenses`.
 
 ## Updating the bundled programs

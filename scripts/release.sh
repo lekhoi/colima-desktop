@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a signed, notarised universal release of Colima Desktop.
+# Build a signed, notarised release of Colima Desktop (Apple Silicon only).
 #
 # One-time setup (see README → "Signing a release"):
 #   1. A "Developer ID Application" certificate in your login keychain.
@@ -15,7 +15,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 PROFILE="${NOTARY_PROFILE:-colima-desktop}"
-BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle"
+BUNDLE="src-tauri/target/aarch64-apple-darwin/release/bundle"
 
 # Find the Developer ID Application identity (e.g. "Developer ID Application: Name (TEAMID)").
 IDENTITY="${APPLE_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning \
@@ -41,7 +41,7 @@ codesign --force --options runtime --timestamp --sign "$IDENTITY" \
 
 # Tauri signs the app (with the hardened runtime) when this is set.
 export APPLE_SIGNING_IDENTITY="$IDENTITY"
-npm run build:universal
+npm run build:release
 
 APP="$BUNDLE/macos/Colima Desktop.app"
 DMG="$(ls "$BUNDLE"/dmg/*.dmg | head -1)"

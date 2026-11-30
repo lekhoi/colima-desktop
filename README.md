@@ -32,13 +32,14 @@ who run Docker through Colima instead of Docker Desktop.
 ## Requirements
 
 - A Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or newer
+  (Intel Macs aren't supported: macOS itself shows that the app isn't supported on that Mac)
 
 That's all: Colima, Lima and the Docker CLI are built into the app. If you already use
 [Colima](https://github.com/abiosoft/colima) from Homebrew, the app can use that instead.
 
 ## Install
 
-1. Download `Colima Desktop_<version>_universal.dmg` from the
+1. Download `Colima Desktop_<version>_aarch64.dmg` from the
    [Releases](../../releases) page.
 2. Open it and drag **Colima Desktop** to Applications.
 
@@ -75,16 +76,14 @@ npm run tauri build -- --debug
 
 Output: `src-tauri/target/debug/bundle/macos/Colima Desktop.app`
 
-Build a release `.app` and `.dmg` that runs on both Apple Silicon and Intel Macs
-(a "universal" binary; Intel Macs only get the requirements dialog for now):
+Build a release `.app` and `.dmg` (Apple Silicon only; Intel Macs aren't supported):
 
 ```bash
-rustup target add x86_64-apple-darwin   # once
-npm run build:universal
+npm run build:release
 ```
 
-Output: `src-tauri/target/universal-apple-darwin/release/bundle/macos/Colima Desktop.app`
-and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
+Output: `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Colima Desktop.app`
+and `.../bundle/dmg/Colima Desktop_0.1.0_aarch64.dmg`.
 
 ### Signing a release
 

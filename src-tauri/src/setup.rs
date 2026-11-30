@@ -40,10 +40,6 @@ pub struct OtherEngine {
 pub struct Detection {
     /// The mode chosen at setup, or `None` on first run.
     pub mode: Option<Mode>,
-    /// "aarch64" or "x86_64": what this copy of the app runs as.
-    pub arch: String,
-    /// True on M-series Macs, even if the app runs under Rosetta.
-    pub apple_silicon: bool,
     /// Versions of the Colima built into the app, e.g. [["colima","0.10.3"], ...].
     /// Empty if this build doesn't include it.
     pub bundled: Vec<(String, String)>,
@@ -89,8 +85,6 @@ pub fn detect() -> Detection {
 
     Detection {
         mode: settings::get().mode,
-        arch: std::env::consts::ARCH.to_string(),
-        apple_silicon: is_apple_silicon(),
         bundled: runtime::bundled_versions(),
         system_colima: runtime::find_system_binary("colima").map(|p| p.display().to_string()),
         system_colima_has_data: home.join(".colima").is_dir(),
@@ -105,19 +99,6 @@ pub fn detect() -> Detection {
             .collect(),
         home: home.display().to_string(),
     }
-}
-
-/// `hw.optional.arm64` is 1 on Apple Silicon (also when running under
-/// Rosetta) and missing on Intel Macs.
-fn is_apple_silicon() -> bool {
-    if std::env::consts::ARCH == "aarch64" {
-        return true;
-    }
-    Command::new("/usr/sbin/sysctl")
-        .args(["-n", "hw.optional.arm64"])
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
-        .unwrap_or(false)
 }
 
 // --- Choosing --------------------------------------------------------------------
@@ -152,9 +133,6 @@ pub fn setup_bundled(
     options: BundledOptions,
     on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
 ) -> AppResult<()> {
-    if !is_apple_silicon() {
-        return Err(AppError::new(ErrorKind::Other, "The built-in Colima needs a Mac with Apple Silicon."));
-    }
     runtime::ensure_dirs()?;
     prepare_mounts(&options.mounts, &settings::home_dir())?;
     settings::update(|s| s.mode = Some(Mode::Bundled))?;

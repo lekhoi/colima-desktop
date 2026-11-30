@@ -45,7 +45,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       const mounts = d.folder_suggestions.length > 0 ? d.folder_suggestions : [`${d.home}/Projects`];
       setOptions((o) => ({ ...o, mounts }));
       // Pre-select: an existing Colima with VMs is probably what they use today.
-      const canBundle = d.bundled.length > 0 && d.apple_silicon;
+      const canBundle = d.bundled.length > 0;
       setChoice(d.system_colima && (d.system_colima_has_data || !canBundle) ? "system" : canBundle ? "bundled" : undefined);
     });
   }, []);
@@ -55,7 +55,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
 
   if (!info || info.mode || dismissed) return null;
 
-  const canBundle = info.bundled.length > 0 && info.apple_silicon;
+  const canBundle = info.bundled.length > 0;
   const versions = info.bundled.map(([name, v]) => `${name} ${v}`).join(", ");
   const dataDir = info.data_dir.replace(/^\/Users\/[^/]+/, "~");
 
@@ -90,14 +90,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         title="Colima Desktop can't run Docker on this Mac yet"
         actions={<button className="button" onClick={() => setDismissed(true)}>Continue anyway</button>}
       >
-        {!info.apple_silicon ? (
-          <p>
-            This Mac has an Intel processor ({info.arch}). The Colima built into Colima Desktop needs Apple Silicon
-            (M1 or later). You can still install Colima yourself with Homebrew and restart the app:
-          </p>
-        ) : (
-          <p>This copy of Colima Desktop doesn't include Colima. Install it with Homebrew, then restart the app:</p>
-        )}
+        <p>This copy of Colima Desktop doesn't include Colima. Install it with Homebrew, then restart the app:</p>
         <pre className="code">brew install colima docker{"\n"}colima start</pre>
       </Modal>
     );
