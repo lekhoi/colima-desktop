@@ -22,6 +22,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -143,7 +144,32 @@ pub fn setup_bundled(
 ) -> AppResult<()> {
     runtime::ensure_dirs()?;
     prepare_mounts(&options.mounts, &settings::home_dir())?;
+    CANCELLED.store(false, Ordering::SeqCst);
+    // Bundled mode must be on while colima runs (it picks which colima),
+    // but a setup that didn't finish doesn't count: the wizard shows again.
     settings::update(|s| s.mode = Some(Mode::Bundled))?;
+    let result = start_bundled(&options, on_event);
+    if result.is_err() {
+        if CANCELLED.load(Ordering::SeqCst) {
+            // Remove the half-made VM. The downloaded image stays in the
+            // cache, so trying again is quick.
+            let _ = colima::run_streaming_args(&["delete", "-p", "default", "--force"], |_| {});
+        }
+        settings::update(|s| s.mode = None)?;
+    }
+    result
+}
+
+static CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// Stop a `setup_bundled` that is still starting Colima. It then returns an
+/// error and the wizard goes back to its settings.
+pub fn cancel_setup() -> bool {
+    CANCELLED.store(true, Ordering::SeqCst);
+    colima::cancel_cancellable()
+}
+
+fn start_bundled(options: &BundledOptions, on_event: impl Fn(ColimaEvent) + Send + Sync + 'static) -> AppResult<()> {
 
     let mut args: Vec<String> = [
         "start", "-p", "default",
@@ -171,7 +197,10 @@ pub fn setup_bundled(
         args.extend(["--mount".into(), format!("{folder}:w")]);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    colima::run_streaming_args(&args, on_event)?;
+    colima::run_streaming_cancellable(&args, on_event)?;
+    if CANCELLED.load(Ordering::SeqCst) {
+        return Err(AppError::new(ErrorKind::Other, "Setup cancelled."));
+    }
 
     save_shared_folders(&options.mounts)?;
     set_docker_scope(options.docker_scope)?;

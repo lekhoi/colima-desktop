@@ -71,6 +71,12 @@ async fn setup_bundled(options: setup::BundledOptions, on_event: Channel<colima:
     blocking(move || setup::setup_bundled(options, move |e| { let _ = on_event.send(e); })).await
 }
 
+/// Stop a setup that is still starting Colima (the wizard's Cancel).
+#[tauri::command]
+async fn cancel_setup() -> AppResult<bool> {
+    blocking(|| Ok(setup::cancel_setup())).await
+}
+
 /// Turn the opt-ins on or off. `what`: "shell_path" | "keep_running_on_quit".
 #[tauri::command]
 async fn set_option(what: String, enabled: bool) -> AppResult<settings::Settings> {
@@ -242,6 +248,7 @@ pub fn run() {
             use_system_colima,
             setup_bundled,
             set_option,
+            cancel_setup,
             set_docker_scope,
             remove_everything,
             quit_app,

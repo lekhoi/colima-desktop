@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { BundledOptions, Detection, detectSetup, setupBundled, toAppError, chooseSystemColima, quitApp } from "../api";
+import {
+  BundledOptions,
+  cancelSetup,
+  chooseSystemColima,
+  Detection,
+  detectSetup,
+  quitApp,
+  setupBundled,
+  toAppError,
+} from "../api";
 import { DockerScopePicker, tildePath } from "./DockerScopePicker";
 import { Modal } from "./Modal";
 
@@ -35,7 +44,9 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
   const [dismissed, setDismissed] = useState(false);
   const [extraFolders, setExtraFolders] = useState<string[]>([]);
   const [newFolder, setNewFolder] = useState("");
+  const [cancelling, setCancelling] = useState(false);
   const box = useRef<HTMLPreElement>(null);
+  const cancelRequested = useRef(false);
 
   useEffect(() => {
     detectSetup().then((d) => {
@@ -80,9 +91,23 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
       setStep("done");
       onDone();
     } catch (e) {
-      setError(toAppError(e).message);
-      setStep("failed");
+      if (cancelRequested.current) {
+        // Cancelled: back to the settings, nothing to report.
+        setStep("configure");
+      } else {
+        setError(toAppError(e).message);
+        setStep("failed");
+      }
+    } finally {
+      cancelRequested.current = false;
+      setCancelling(false);
     }
+  };
+
+  const cancel = async () => {
+    cancelRequested.current = true;
+    setCancelling(true);
+    await cancelSetup().catch(() => undefined);
   };
 
   // --- Nothing we can run on this Mac -------------------------------------------
@@ -92,7 +117,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         title="Colima Desktop can't run Docker on this Mac yet"
         actions={
           <>
-            <button className="button" onClick={quitApp}>Quit</button>
+            <button className="button quit" onClick={quitApp}>Quit</button>
             <button className="button" onClick={() => setDismissed(true)}>Continue anyway</button>
           </>
         }
@@ -111,7 +136,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         wide
         actions={
           <>
-            <button className="button" onClick={quitApp}>Quit</button>
+            <button className="button quit" onClick={quitApp}>Quit</button>
             <button
               className="button primary"
               disabled={!choice}
@@ -203,6 +228,7 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
         wide
         actions={
           <>
+            <button className="button quit" onClick={quitApp}>Quit</button>
             <button className="button" onClick={() => setStep("choose")}>Back</button>
             <button className="button primary" onClick={start}>Set up and start</button>
           </>
@@ -311,11 +337,19 @@ export function SetupWizard({ onDone }: { onDone: () => void }) {
           <button className="button primary" onClick={() => setDismissed(true)}>Start using Colima Desktop</button>
         ) : step === "failed" ? (
           <>
-            <button className="button" onClick={() => setDismissed(true)}>Close</button>
+            <button className="button quit" onClick={quitApp}>Quit</button>
+            <button className="button" onClick={() => setDismissed(true)} title="Continue without setting up Colima">
+              Close
+            </button>
             <button className="button primary" onClick={() => setStep("configure")}>Try again</button>
           </>
         ) : (
-          <span className="muted small">The first start downloads a small Linux image and takes a few minutes.</span>
+          <>
+            <span className="muted small">
+              {cancelling ? "Stopping and cleaning up…" : "The first start downloads a small Linux image and takes a few minutes."}
+            </span>
+            <button className="button" onClick={cancel} disabled={cancelling}>Cancel</button>
+          </>
         )
       }
     >

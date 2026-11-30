@@ -378,3 +378,5 @@ select { font: inherit; }
 
 .section-label { margin: 16px 0 2px; }
 .add-folder { margin-top: 8px; }
+/* Quit sits on its own at the left of a dialog's buttons. */
+.modal-actions .quit { margin-right: auto; }

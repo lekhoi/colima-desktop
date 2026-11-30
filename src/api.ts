@@ -169,6 +169,8 @@ export const detectSetup = () => invoke<Detection>("detect_setup");
 export const chooseSystemColima = () => invoke<Settings>("use_system_colima");
 export const setOption = (what: SettingOption, enabled: boolean) => invoke<Settings>("set_option", { what, enabled });
 export const quitApp = () => invoke<void>("quit_app");
+/** Stop a setup that is still starting Colima; `setupBundled` then rejects. */
+export const cancelSetup = () => invoke<boolean>("cancel_setup");
 export const setDockerScope = (scope: DockerScope) => invoke<Settings>("set_docker_scope", { scope });
 
 /** Create and start the built-in Colima; `onLine` gets colima's output. */

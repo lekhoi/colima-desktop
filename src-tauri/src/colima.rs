@@ -137,18 +137,55 @@ pub fn run_streaming_args(
     args: &[&str],
     on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
 ) -> AppResult<()> {
+    run_streaming_inner(args, false, on_event)
+}
+
+/// Process group of the colima command `cancel_cancellable` would stop.
+static CANCELLABLE: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+/// Like `run_streaming_args`, but `cancel_cancellable()` can stop it (used
+/// for the first `colima start` in the setup wizard). colima runs in its own
+/// process group so the limactl it starts is stopped with it.
+pub fn run_streaming_cancellable(
+    args: &[&str],
+    on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
+) -> AppResult<()> {
+    let result = run_streaming_inner(args, true, on_event);
+    *CANCELLABLE.lock().unwrap() = None;
+    result
+}
+
+/// Stop the command `run_streaming_cancellable` is running, if any.
+/// Returns true if there was one.
+pub fn cancel_cancellable() -> bool {
+    let Some(pgid) = CANCELLABLE.lock().unwrap().take() else { return false };
+    // Negative pid: the whole process group.
+    let _ = std::process::Command::new("/bin/kill").args(["-TERM", &format!("-{pgid}")]).status();
+    true
+}
+
+fn run_streaming_inner(
+    args: &[&str],
+    cancellable: bool,
+    on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
+) -> AppResult<()> {
     use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     use std::sync::Arc;
 
     let action = args.first().copied().unwrap_or_default();
-    let mut child = runtime::colima_command()?
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    let mut cmd = runtime::colima_command()?;
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if cancellable {
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| AppError::new(ErrorKind::Other, format!("Failed to run colima: {e}")))?;
+    if cancellable {
+        *CANCELLABLE.lock().unwrap() = Some(child.id());
+    }
 
     // colima writes progress to stderr; read stdout and stderr on separate
     // threads so neither pipe fills up and blocks the process.
