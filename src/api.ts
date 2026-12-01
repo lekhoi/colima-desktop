@@ -113,16 +113,79 @@ export const listImages = (profile: string) => invoke<Image[]>("list_images", { 
 export const listVolumes = (profile: string) => invoke<Volume[]>("list_volumes", { profile });
 export const listNetworks = (profile: string) => invoke<Network[]>("list_networks", { profile });
 
-// --- Startup checks -------------------------------------------------------------
+// --- First-run setup and settings (src-tauri/src/setup.rs) -----------------------
 
-export interface Requirements {
-  arch: string; // "aarch64" | "x86_64"
-  apple_silicon: boolean;
-  colima_path: string | null;
-  docker_path: string | null;
+/** "bundled": the Colima built into the app. "system": one the user installed. */
+export type Mode = "bundled" | "system";
+
+export interface Settings {
+  mode: Mode | null;
+  keep_running_on_quit: boolean;
+  docker_contexts: string[];
+  shell_path: boolean;
+  created_zprofile: boolean;
+  docker_scope: DockerScope | null; // null before setup / when using your own Colima
+  previous_context: string | null;
+  shared_folders: string[];
 }
 
-export const checkRequirements = () => invoke<Requirements>("check_requirements");
+/** When a plain `docker` command uses Colima Desktop: with --context only, inside the shared folders, or always. */
+export type DockerScope = "on_request" | "project_folders" | "everywhere";
+
+export interface Detection {
+  mode: Mode | null; // null on first run
+  bundled: [string, string][]; // e.g. [["colima", "0.10.3"], ["lima", "2.3.0"], ["docker", "29.10.1"]]
+  system_colima: string | null;
+  system_colima_has_data: boolean;
+  other_engines: { name: string; path: string }[];
+  settings: Settings;
+  data_dir: string;
+  home: string; // e.g. "/Users/khoi"
+  folder_suggestions: string[]; // usual project folders that exist, e.g. ["/Users/khoi/Projects"]
+  docker_command: string | null; // a docker the user installed, e.g. "/opt/homebrew/bin/docker"
+}
+
+export interface BundledOptions {
+  cpus: number;
+  memory: number; // GiB
+  disk: number; // GiB
+  /** When docker uses this engine. Every choice adds the colima-desktop context. */
+  docker_scope: DockerScope;
+  add_to_shell_path: boolean;
+  /** Folders containers can use (docker run -v, Compose bind mounts), shared writable. Empty shares nothing. */
+  mounts: string[];
+}
+
+export type SettingOption = "shell_path" | "keep_running_on_quit";
+
+export interface RemovalReport {
+  deleted_vms: string[];
+  removed_contexts: string[];
+  removed_shell_path: boolean;
+  removed_folders: string[];
+}
+
+export const detectSetup = () => invoke<Detection>("detect_setup");
+export const chooseSystemColima = () => invoke<Settings>("use_system_colima");
+export const setOption = (what: SettingOption, enabled: boolean) => invoke<Settings>("set_option", { what, enabled });
+export const quitApp = () => invoke<void>("quit_app");
+/** Stop a setup that is still starting Colima; `setupBundled` then rejects. */
+export const cancelSetup = () => invoke<boolean>("cancel_setup");
+export const setDockerScope = (scope: DockerScope) => invoke<Settings>("set_docker_scope", { scope });
+
+/** Create and start the built-in Colima; `onLine` gets colima's output. */
+export function setupBundled(options: BundledOptions, onLine: (line: string) => void) {
+  const channel = new Channel<ColimaEvent>();
+  channel.onmessage = (e) => e.event === "line" && onLine(e.data);
+  return invoke<void>("setup_bundled", { options, onEvent: channel });
+}
+
+/** Undo everything the app did on this Mac; `onLine` gets progress. */
+export function removeEverything(onLine: (line: string) => void) {
+  const channel = new Channel<ColimaEvent>();
+  channel.onmessage = (e) => e.event === "line" && onLine(e.data);
+  return invoke<RemovalReport>("remove_everything", { onEvent: channel });
+}
 
 // --- Actions --------------------------------------------------------------------
 // Tauri converts Rust's snake_case argument names to camelCase here.

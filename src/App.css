@@ -360,3 +360,23 @@ select { font: inherit; }
 
 /* Dashboard tile icons */
 .tile-head { display: flex; align-items: center; gap: 6px; }
+
+/* --- first-run setup and settings --- */
+.choice-list { display: grid; gap: 10px; margin: 12px 0; }
+.choice {
+  display: flex; gap: 10px; align-items: flex-start; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px;
+}
+.choice input { margin-top: 3px; }
+.choice.selected { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--bg)); }
+.choice .muted { margin-top: 4px; line-height: 1.45; }
+.facts.form { align-items: center; margin: 12px 0; }
+.search.number { width: 80px; }
+.cards.single { grid-template-columns: minmax(0, 640px); }
+.danger-zone { border-color: color-mix(in srgb, var(--red) 40%, var(--border)); }
+.danger-zone p { margin-top: 0; }
+
+.section-label { margin: 16px 0 2px; }
+.add-folder { margin-top: 8px; }
+/* Quit sits on its own at the left of a dialog's buttons. */
+.modal-actions .quit { margin-right: auto; }

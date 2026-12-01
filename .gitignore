@@ -30,3 +30,6 @@ src-tauri/gen/schemas
 # Environment files
 .env
 .env.*
+
+# Bundled Colima runtime, downloaded by scripts/fetch-runtime.sh
+src-tauri/runtime/

@@ -2,56 +2,20 @@
 //!
 //! Colima has no API of its own, so we do what you'd do in a terminal:
 //! run `colima list --json` / `colima status --json` and parse the output.
+//! Which `colima` (the app's own or a Homebrew one) is decided in `runtime.rs`.
 
 use std::path::PathBuf;
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, ErrorKind};
-
-/// Apps launched from Finder get a minimal PATH (no Homebrew), so we add the
-/// usual install locations ourselves. Colima itself also shells out to
-/// `limactl` and `docker`, so the child process needs this PATH too.
-const EXTRA_PATHS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"];
-
-/// Build a PATH value: our extra locations first, then whatever we inherited.
-fn search_path() -> String {
-    let mut parts: Vec<String> = EXTRA_PATHS.iter().map(|s| s.to_string()).collect();
-    if let Ok(home) = std::env::var("HOME") {
-        parts.push(format!("{home}/.nix-profile/bin"));
-        parts.push(format!("{home}/.local/bin"));
-    }
-    if let Ok(existing) = std::env::var("PATH") {
-        parts.push(existing);
-    }
-    parts.join(":")
-}
-
-/// Find a program by name in our search path.
-pub fn find_binary(name: &str) -> Option<PathBuf> {
-    search_path()
-        .split(':')
-        .map(|dir| PathBuf::from(dir).join(name))
-        .find(|p| p.is_file())
-}
-
-/// Find the `colima` executable, or explain that it's missing.
-fn colima_binary() -> AppResult<PathBuf> {
-    find_binary("colima").ok_or_else(|| {
-            AppError::new(
-                ErrorKind::ColimaNotFound,
-            "Couldn't find the `colima` command. Install it with `brew install colima docker`.",
-        )
-    })
-}
+use crate::runtime;
 
 /// Run `colima <args>` and return stdout. A non-zero exit becomes an error
 /// carrying colima's own message.
 fn run_colima(args: &[&str]) -> AppResult<String> {
-    let output = Command::new(colima_binary()?)
+    let output = runtime::colima_command()?
         .args(args)
-        .env("PATH", search_path())
         .output()
         .map_err(|e| AppError::new(ErrorKind::Other, format!("Failed to run colima: {e}")))?;
 
@@ -129,18 +93,11 @@ pub fn status(profile: &str) -> AppResult<Status> {
         .map_err(|e| AppError::new(ErrorKind::Other, format!("Unexpected colima output: {e}")))
 }
 
-/// Where Colima keeps its files: $COLIMA_HOME, or ~/.colima.
-fn colima_home() -> PathBuf {
-    if let Ok(dir) = std::env::var("COLIMA_HOME") {
-        return PathBuf::from(dir);
-    }
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".colima")
-}
-
 /// The Docker socket for a profile, without running any command.
 /// Colima always puts it at `<colima home>/<profile>/docker.sock`.
+/// (The default profile's folder is called `default`.)
 pub fn docker_socket_path(profile: &str) -> PathBuf {
-    colima_home().join(profile).join("docker.sock")
+    runtime::colima_home().join(profile).join("docker.sock")
 }
 
 /// Turn colima's log format (`time="..." level=info msg="starting colima"`)
@@ -168,21 +125,67 @@ pub fn run_streaming(
     profile: &str,
     on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
 ) -> AppResult<()> {
-    use std::io::{BufRead, BufReader};
-    use std::process::Stdio;
-    use std::sync::Arc;
-
     if !matches!(action, "start" | "stop" | "restart") {
         return Err(AppError::new(ErrorKind::Other, format!("Unknown colima action: {action}")));
     }
-    let mut child = Command::new(colima_binary()?)
-        .args([action, "-p", profile])
-        .env("PATH", search_path())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+    run_streaming_args(&[action, "-p", profile], on_event)
+}
+
+/// Run `colima <args>`, sending each output line to `on_event` as it appears.
+/// Blocking: call it from a background thread.
+pub fn run_streaming_args(
+    args: &[&str],
+    on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
+) -> AppResult<()> {
+    run_streaming_inner(args, false, on_event)
+}
+
+/// Process group of the colima command `cancel_cancellable` would stop.
+static CANCELLABLE: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+/// Like `run_streaming_args`, but `cancel_cancellable()` can stop it (used
+/// for the first `colima start` in the setup wizard). colima runs in its own
+/// process group so the limactl it starts is stopped with it.
+pub fn run_streaming_cancellable(
+    args: &[&str],
+    on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
+) -> AppResult<()> {
+    let result = run_streaming_inner(args, true, on_event);
+    *CANCELLABLE.lock().unwrap() = None;
+    result
+}
+
+/// Stop the command `run_streaming_cancellable` is running, if any.
+/// Returns true if there was one.
+pub fn cancel_cancellable() -> bool {
+    let Some(pgid) = CANCELLABLE.lock().unwrap().take() else { return false };
+    // Negative pid: the whole process group.
+    let _ = std::process::Command::new("/bin/kill").args(["-TERM", &format!("-{pgid}")]).status();
+    true
+}
+
+fn run_streaming_inner(
+    args: &[&str],
+    cancellable: bool,
+    on_event: impl Fn(ColimaEvent) + Send + Sync + 'static,
+) -> AppResult<()> {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    use std::sync::Arc;
+
+    let action = args.first().copied().unwrap_or_default();
+    let mut cmd = runtime::colima_command()?;
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    if cancellable {
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| AppError::new(ErrorKind::Other, format!("Failed to run colima: {e}")))?;
+    if cancellable {
+        *CANCELLABLE.lock().unwrap() = Some(child.id());
+    }
 
     // colima writes progress to stderr; read stdout and stderr on separate
     // threads so neither pipe fills up and blocks the process.

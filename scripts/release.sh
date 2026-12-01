@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a signed, notarised universal release of Colima Desktop.
+# Build a signed, notarised release of Colima Desktop (Apple Silicon only).
 #
 # One-time setup (see README → "Signing a release"):
 #   1. A "Developer ID Application" certificate in your login keychain.
@@ -15,7 +15,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 PROFILE="${NOTARY_PROFILE:-colima-desktop}"
-BUNDLE="src-tauri/target/universal-apple-darwin/release/bundle"
+BUNDLE="src-tauri/target/aarch64-apple-darwin/release/bundle"
 
 # Find the Developer ID Application identity (e.g. "Developer ID Application: Name (TEAMID)").
 IDENTITY="${APPLE_SIGNING_IDENTITY:-$(security find-identity -v -p codesigning \
@@ -27,9 +27,23 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 echo "Signing as: $IDENTITY"
 
+# The bundled Colima runtime (colima, limactl, docker and the Compose and
+# Buildx plugins) is copied into the app
+# as resources, which Tauri doesn't sign. Apple's notary service rejects any
+# unsigned program inside the app, so sign each one first with the hardened
+# runtime. limactl keeps its virtualization entitlement or VMs won't start.
+scripts/fetch-runtime.sh
+RUNTIME=src-tauri/runtime/bin
+for bin in "$RUNTIME/colima" "$RUNTIME/docker" \
+           src-tauri/runtime/cli-plugins/docker-compose src-tauri/runtime/cli-plugins/docker-buildx; do
+  codesign --force --options runtime --timestamp --sign "$IDENTITY" "$bin"
+done
+codesign --force --options runtime --timestamp --sign "$IDENTITY" \
+  --entitlements src-tauri/entitlements/limactl.plist "$RUNTIME/limactl"
+
 # Tauri signs the app (with the hardened runtime) when this is set.
 export APPLE_SIGNING_IDENTITY="$IDENTITY"
-npm run build:universal
+npm run build:release
 
 APP="$BUNDLE/macos/Colima Desktop.app"
 DMG="$(ls "$BUNDLE"/dmg/*.dmg | head -1)"
@@ -45,5 +59,7 @@ xcrun stapler staple "$DMG"
 
 echo "Checking..."
 codesign --verify --deep --strict "$APP"
+codesign -d --entitlements - "$APP/Contents/Resources/runtime/bin/limactl" 2>/dev/null \
+  | grep -q com.apple.security.virtualization || { echo "limactl lost its entitlement" >&2; exit 1; }
 spctl --assess --type open --context context:primary-signature -v "$DMG"
 echo "Done: $DMG"

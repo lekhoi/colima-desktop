@@ -1,12 +1,12 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Colima Desktop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "dev.colimadesktop.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "scripts/fetch-runtime.sh && npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "scripts/fetch-runtime.sh && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -42,6 +42,9 @@
     "license": "MIT",
     "macOS": {
       "minimumSystemVersion": "13.0"
+    },
+    "resources": {
+      "runtime/": "runtime/"
     }
   }
 }

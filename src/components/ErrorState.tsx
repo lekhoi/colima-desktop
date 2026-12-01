@@ -3,8 +3,8 @@ import { AppError } from "../api";
 /** Friendly titles and hints for each kind of backend error. */
 const COPY: Record<AppError["kind"], { title: string; hint: string }> = {
   colima_not_found: {
-    title: "Colima isn't installed",
-    hint: "Install it with `brew install colima docker`, then reopen the app.",
+    title: "Colima isn't set up yet",
+    hint: "Reopen Colima Desktop to run the setup, or install Colima yourself with `brew install colima docker`.",
   },
   colima_not_running: {
     title: "Colima is not running",

@@ -4,6 +4,27 @@ A small, native macOS app for [Colima](https://github.com/abiosoft/colima): a Do
 Desktop-style dashboard (live stats, containers, logs, images, volumes, networks) for people
 who run Docker through Colima instead of Docker Desktop.
 
+## Mission
+
+**Docker on your Mac: free, open, and leaves no trace.**
+
+Colima Desktop takes care of running and managing containers so developers can spend their
+time innovating and solving real problems.
+
+Principles:
+
+1. **Free and open, for good:** MIT-licensed and built only on permissively licensed parts,
+   so no team ever has to count seats.
+2. **One download:** install the app and it sets up Docker. No Homebrew, no terminal steps,
+   no admin password.
+3. **Leave no trace:** everything lives inside the app and one folder, and
+   "Remove everything" really means everything.
+4. **Respect what's already there:** your Docker setup, your files and your other tools stay
+   yours. Anything that reaches outside the app is opt-in and undoable.
+5. **Targeted:** focused on, and built for, Apple Silicon Macs only.
+6. **Nothing hidden:** it shows what it runs, explains what it changes, and asks before
+   anything destructive.
+
 <!-- Screenshot: add docs/screenshot.png and uncomment
 ![Colima Desktop](docs/screenshot.png)
 -->
@@ -24,24 +45,23 @@ who run Docker through Colima instead of Docker Desktop.
 - Every destructive action asks first and names exactly what will be affected
   (start/stop/restart don't ask: they're easy to undo). Results show
   as toasts, including disk space reclaimed.
-- **Requirements check:** on a Mac without Apple Silicon, or without Colima installed, the
-  app opens a dialog explaining what's needed instead of failing.
+- **Sets up Colima for you:** on first launch, use the Colima you already have, or let the
+  app run its own built-in copy. Nothing is installed system-wide, and
+  **Settings → Remove everything** leaves no trace. You choose when `docker` uses it:
+  in your project folders (default), everywhere, or only with `--context colima-desktop`. See
+  [docs/first-run-setup.md](docs/first-run-setup.md).
 
 ## Requirements
 
 - A Mac with Apple Silicon (M1 or later) running macOS 13 Ventura or newer
-- [Colima](https://github.com/abiosoft/colima) and the Docker CLI:
+  (Intel Macs aren't supported: macOS itself shows that the app isn't supported on that Mac)
 
-  ```bash
-  brew install colima docker
-  colima start
-  ```
-
-If either is missing, the app tells you on launch instead of failing.
+That's all: Colima, Lima, the Docker CLI, Compose and Buildx are built into the app. If you already use
+[Colima](https://github.com/abiosoft/colima) from Homebrew, the app can use that instead.
 
 ## Install
 
-1. Download `Colima Desktop_<version>_universal.dmg` from the
+1. Download `Colima Desktop_<version>_aarch64.dmg` from the
    [Releases](../../releases) page.
 2. Open it and drag **Colima Desktop** to Applications.
 
@@ -55,7 +75,8 @@ normally with no security warnings.
 - Xcode Command Line Tools: `xcode-select --install`
 - Rust (via [rustup](https://rustup.rs))
 - Node.js 22 LTS (e.g. via nvm: `nvm install 22`)
-- Colima, as above
+- Nothing else: `scripts/fetch-runtime.sh` downloads the bundled Colima, Lima and docker
+  CLI (pinned versions, checked against SHA-256) the first time you run or build.
 
 Install dependencies (once):
 
@@ -77,16 +98,14 @@ npm run tauri build -- --debug
 
 Output: `src-tauri/target/debug/bundle/macos/Colima Desktop.app`
 
-Build a release `.app` and `.dmg` that runs on both Apple Silicon and Intel Macs
-(a "universal" binary; Intel Macs only get the requirements dialog for now):
+Build a release `.app` and `.dmg` (Apple Silicon only; Intel Macs aren't supported):
 
 ```bash
-rustup target add x86_64-apple-darwin   # once
-npm run build:universal
+npm run build:release
 ```
 
-Output: `src-tauri/target/universal-apple-darwin/release/bundle/macos/Colima Desktop.app`
-and `.../bundle/dmg/Colima Desktop_0.1.0_universal.dmg`.
+Output: `src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Colima Desktop.app`
+and `.../bundle/dmg/Colima Desktop_0.1.0_aarch64.dmg`.
 
 ### Signing a release
 
@@ -97,6 +116,13 @@ certificate in your keychain and a saved `notarytool` profile):
 ```bash
 scripts/release.sh
 ```
+
+Release routine: update [CHANGELOG.md](CHANGELOG.md), bump the version in `package.json`,
+`src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (for a release candidate like
+`0.2.0-rc.1`, `tauri.conf.json` keeps the plain `0.2.0`, because macOS app versions are
+numbers only), run `scripts/release.sh`, then create the GitHub release (tag `v<version>`;
+tick "Set as a pre-release" for `-rc` versions) and paste that version's changelog section
+as the notes.
 
 ## How it works
 
@@ -112,12 +138,13 @@ The app gets its data two ways:
 ```
 
 - **Colima (CLI):** Colima has no API, so `colima.rs` runs the `colima` command and parses
-  its JSON output. Apps opened from Finder don't get your shell's PATH, so it also looks in
-  `/opt/homebrew/bin` and `/usr/local/bin`.
+  its JSON output. `runtime.rs` decides which `colima`: the one built into the app (data in
+  `~/.colima-desktop`) or your own (data in `~/.colima`; apps opened from Finder don't get
+  your shell's PATH, so it also looks in `/opt/homebrew/bin` and `/usr/local/bin`).
 - **Docker (socket):** Colima runs a real Docker Engine in its VM and exposes it on a Unix
   socket on your Mac. `docker.rs` talks to that socket with the `bollard` crate, the same
   API the `docker` CLI uses. Socket choice: `DOCKER_HOST` if it's a `unix://` socket,
-  otherwise `~/.colima/<profile>/docker.sock` (`$COLIMA_HOME` is respected).
+  otherwise `<colima home>/<profile>/docker.sock`.
 - **Profiles:** each Colima profile is its own VM with its own Docker engine. The sidebar
   shows the active one (the first running profile, or pick one if you have several).
 - **Refreshing:** each page polls its command: live stats every 3 s, lists every 5–10 s.
@@ -173,7 +200,7 @@ All dependencies are permissively licensed (MIT / Apache-2.0 / BSD / ISC). The p
 │   │   └── useAction.ts  # Run an action: busy state, toast, refresh
 │   ├── components/       # Reusable pieces: Sidebar, DataTable (sortable/searchable), Page,
 │   │                     #   Modal, ConfirmDialog, Feedback (toasts), PruneDialog,
-│   │                     #   ContainerActions, LogViewer, RequirementsDialog, ...
+│   │                     #   ContainerActions, LogViewer, SetupWizard, ...
 │   └── views/            # One file per sidebar section (Dashboard, Containers, ...)
 ├── src-tauri/            # Backend (Rust) + app config
 │   ├── src/main.rs       # Program entry; calls lib.rs
@@ -182,11 +209,15 @@ All dependencies are permissively licensed (MIT / Apache-2.0 / BSD / ISC). The p
 │   ├── src/docker.rs     # Reads Docker data over the socket (bollard)
 │   ├── src/actions.rs    # Container actions, details, remove/prune images & volumes
 │   ├── src/logs.rs       # Streams container logs
-│   ├── src/requirements.rs # Launch check: Apple Silicon? Colima installed?
+│   ├── src/runtime.rs    # Which colima to run (built-in or yours), and its environment
+│   ├── src/setup.rs      # First-run setup, opt-ins, stop on quit, Remove everything
+│   ├── src/settings.rs   # ~/.colima-desktop/settings.json
 │   ├── src/error.rs      # Error type shared by all commands
 │   ├── Cargo.toml        # Rust dependencies
 │   ├── tauri.conf.json   # App name, window size, bundle settings
 │   ├── capabilities/     # Which APIs the UI is allowed to call
+│   ├── entitlements/     # limactl's virtualization entitlement (kept when re-signing)
+│   ├── runtime/          # Bundled colima/limactl/docker (downloaded, not committed)
 │   └── icons/            # App icons (Tauri defaults for now)
 ├── package.json          # npm scripts + frontend dependencies
 └── vite.config.ts        # Frontend dev server/build config
